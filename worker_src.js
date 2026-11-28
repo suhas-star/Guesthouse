@@ -1350,7 +1350,7 @@ async function partnerCall(c, method, path, body) {
     const txt = b64text(o.body_b64); let data = null; try { data = JSON.parse(txt); } catch (e) { /* not JSON */ }
     if (o.status === 403) throw new Error(/token/i.test(txt) ? (syncSigned(c) ? "The booking system rejected our token: check the signing secret, issuer, audience, client ID and corporate ID." : "The API token was rejected or has expired. Save a new token.") : "Access denied by the partner: our IP is not on their allow-list.");
     if (o.status === 401) throw new Error("The partner says the API token is missing or malformed.");
-    if (o.status === 404) return {status: 404, data};
+    if (o.status === 404) return {status: 404, data, raw: txt};
     if (o.status >= 500) { last = new Error("Partner API error " + o.status + ((data && data.errorDetails) ? ": " + data.errorDetails : "")); continue; }
     if (o.status >= 400 || !data) throw new Error("Partner API " + o.status + ": " + ((data && data.message) || txt.slice(0, 160) || "no answer"));
     if (data.status === "failure") throw new Error("Partner API: " + (data.message || "failure"));
@@ -1402,7 +1402,10 @@ async function syncRun(env, cid, by, mode) {
     const got = new Map();
     for (const range of mode === "quick" ? quickRange() : monthRanges(Math.min(Math.max(+c.months || 0, 0), 12))) {
       for (let off = 0, total = Infinity; off < total && off < 50000;) {
-        const {data} = await partnerCall(c, "POST", SYNC_PATH.report, {bookingDateRange: range, pagination: {offset: off, limit: 1000}});
+        const {status, data, raw} = await partnerCall(c, "POST", SYNC_PATH.report, {bookingDateRange: range, pagination: {offset: off, limit: 1000}});
+        if (status === 404 || !data) {   // say exactly what the booking system answered, and whether its totals endpoint works
+          let other = ""; try { const t = await partnerCall(c, "POST", SYNC_PATH.totals, {bookingDateRange: range}); other = " The totals endpoint answered " + t.status + (t.data ? " (" + (t.data.totalBookings ?? "?") + " bookings)" : "") + "."; } catch (e) { other = " The totals endpoint failed too: " + e.message; }
+          throw new Error("The booking system answered " + status + " for " + SYNC_PATH.report + (raw ? ": " + raw.slice(0, 200) : " with an empty reply") + "." + other); }
         const list = Array.isArray(data.bookings) ? data.bookings : []; total = +data.totalCount || 0;
         list.forEach((x) => { const r = apiRow(x, c); if (r["Invoice No"]) got.set(r["Invoice No"], r); else res.skipped_other++; });
         res.fetched += list.length; if (!list.length) break; off += list.length;

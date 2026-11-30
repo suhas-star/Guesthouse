@@ -519,6 +519,10 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
       x = await A('tx/restore', {client_id: sco, id: DB.raw.prepare("SELECT id FROM tx_removed WHERE client_id = ? ORDER BY id DESC LIMIT 1").get(sco).id});
       const V = async (code) => { const y = await call('/api/tx/voucher', {method: 'POST', body: {client_id: sco, code}, cookie: admin}); return {status: y.status, j: await y.json()}; };
       x = await call('/api/tx', {method: 'POST', body: {client_id: sco}, cookie: admin}); check('live sync: hotel bookings page knows vouchers are available', (await x.json()).live === true);
+      MOCK[0] = {...MOCK[0], totalAmountINR: 14000, checkOut: day(23) + 'T00:00:00Z', totalNumberOfNights: 3}; MOCK[1] = {...MOCK[1], totalAmountINR: 99999};
+      x = await A('sync/run', {client_id: sco}); const m1 = row('HB' + fy + '/900001'), m2 = row('HB' + fy + '/900002');
+      check('live sync: a changed booking from the API takes the new amount and dates', m1['Net Amount Charged'] === 14000 && m1['Check-Out Date'] === day(23) && m1['Stay Days'] === 3, JSON.stringify(m1));
+      check('live sync: a booking from a report keeps its billed amount', m2['Net Amount Charged'] === 15340);
       x = await V('HB' + fy + '/900001'); check('live sync: voucher link fetched for a booking', x.status === 200 && x.j.confirmation === 'https://files.partner.test/V900001.pdf');
       x = await V('HB' + fy + '/900003'); check('live sync: partner 404 for a voucher is explained', x.status === 404);
       x = await V('HB' + fy + '/123'); check('live sync: voucher only for bookings in the portal', x.status === 404);

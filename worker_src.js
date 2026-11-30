@@ -1384,7 +1384,8 @@ function apiRow(x, c = SYNC_DEF) {
 // a booking already in the portal (from a report upload) keeps its billing figures; the API only brings
 // cancellations, changed dates and anything the upload left blank
 const SYNC_LIVE = ["Check-In Date", "Check-Out Date", "Stay Days", "Cancellation Charges Total"];
-function apiMerge(old, a) {
+function apiMerge(old, a, fromApi) {
+  if (fromApi) { const r = {...old}; for (const k of TX_COLS) if (a[k] !== "" && a[k] != null) r[k] = a[k]; return r; }   // the booking system is its only source: take every change, amounts included
   const r = {...old};
   for (const k of TX_COLS) if ((r[k] == null || r[k] === "") && a[k] !== "") r[k] = a[k];
   for (const k of SYNC_LIVE) if (a[k] !== "" && a[k] != null) r[k] = a[k];
@@ -1415,17 +1416,19 @@ async function syncRun(env, cid, by, mode) {
       }
       res.months++;
     }
-    const codes = [...got.keys()], old = new Map(), removed = new Set();
+    const codes = [...got.keys()], old = new Map(), removed = new Set(), apiOnly = new Set();
     for (let i = 0; i < codes.length; i += 90) { const part = codes.slice(i, i + 90), q = part.map(() => "?").join(",");
       (await env.DB.prepare("SELECT code, row FROM transactions WHERE client_id = ? AND code IN (" + q + ")").bind(cid, ...part).all()).results.forEach((x) => old.set(x.code, JSON.parse(x.row)));
-      (await env.DB.prepare("SELECT code FROM tx_removed WHERE client_id = ? AND restored IS NULL AND code IN (" + q + ")").bind(cid, ...part).all()).results.forEach((x) => removed.add(x.code)); }
+      (await env.DB.prepare("SELECT code FROM tx_removed WHERE client_id = ? AND restored IS NULL AND code IN (" + q + ")").bind(cid, ...part).all()).results.forEach((x) => removed.add(x.code));
+      // bookings first brought in by the live sync (not by a report upload)
+      (await env.DB.prepare("SELECT v.code FROM tx_versions v JOIN tx_uploads u ON u.id = v.upload_id WHERE u.client_id = ? AND u.undone IS NULL AND u.filename LIKE 'Live sync%' AND v.prev IS NULL AND v.code IN (" + q + ")").bind(cid, ...part).all()).results.forEach((x) => apiOnly.add(x.code)); }
     const rows = [];
     for (const [code, a] of got) {
       if (old.has(code)) { const o = old.get(code);
         // check the amount split against the uploaded report (same booking, both confirmed): proves the settings are right
         if (a["Net Amount Charged"] !== "" && +o["Net Amount Charged"] > 0 && !/cancel/i.test(a.Status + " " + o.Status)) { res.amt_checked++; if (Math.abs(+o["Net Amount Charged"] - a["Net Amount Charged"]) <= 1) res.amt_match++;
           else if ((res.amt_samples = res.amt_samples || []).length < 8) res.amt_samples.push({code, nights: o["Stay Days"], report_tariff: o["Total Tariff"], report_gst: o["GST Charges"], report_net: o["Net Amount Charged"], report_fee: o["Transaction Fee"], api_total: a["Net Amount Charged"], api_rate: a["Tariff Per Day"]}); }
-        rows.push(apiMerge(o, a)); continue; }
+        rows.push(apiMerge(o, a, apiOnly.has(code))); continue; }
       if (removed.has(code)) { res.skipped_removed++; continue; }   // the Zuna team removed it on purpose
       if (/planned/i.test(a.Status)) { res.skipped_other++; continue; }
       if (c.skip_free_cxl && /cancel/i.test(a.Status) && !(+a["Cancellation Charges Total"] > 0)) { res.skipped_cancelled++; continue; }   // cancelled free of charge: nothing to bill

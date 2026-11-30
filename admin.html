@@ -856,7 +856,7 @@ const renderTx = (D, c) => {
     const fee = inp(y.fee, '100', 'number'), feeG = inp(y.fee_gst, '18', 'number'); [fee, feeG].forEach((i) => { i.min = '0'; i.step = '0.01'; });
     const amt = h('div', 'rounded-xl bg-zuna-50/60 ring-1 ring-zuna-100 p-4 space-y-3'); const ag = h('div', 'grid sm:grid-cols-2 gap-3');
     ag.append(field('Transaction fee per booking (₹)', fee), field('GST on transaction fee (%)', feeG));
-    amt.append(h('p', 'text-xs text-zuna-600', "The booking system's total includes the room amount with hotel taxes, the transaction fee and GST on it. The transaction fee and its GST are taken out; the rest is the Net Amount (hotel taxes included)."), ag);
+    amt.append(h('p', 'text-xs text-zuna-600', "The booking system's total is the room amount with hotel GST: it becomes the Net Amount, split into base fare and GST (5% when the base fare is up to ₹7,500 a night, 18% above). The transaction fee and its GST below are added as their own columns."), ag);
     const g = h('div', 'grid sm:grid-cols-2 gap-4');
     g.append(field('Signing secret · ' + (sg.has_secret ? 'Saved' : 'Not saved yet'), sec), field('Relay key · ' + (y.has_key ? 'Saved' : 'Not saved yet'), key), field('Client ID', jcl), field('Corporate ID', jco),
       field('Issuer', iss), field('Audience', aud), field('Booking system address', api0), field('Relay address', relay), field('Bookings to check', months));

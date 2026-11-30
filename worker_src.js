@@ -685,6 +685,7 @@ async function restoreBooking(env, client, b) {
    Blocks: a whole guest house (rooms empty) or some rooms, for a date range of nights; blocked rooms can't be booked. */
 const FARE_TAX = (fare) => fare < 7500 ? 0.05 : 0.18, SVC_GST = 0.18;
 const r2 = (v) => Math.round(v * 100) / 100;
+const GST_SLAB = {limit: 7500, low: 5, high: 18};   // hotel GST on the base fare per night
 const isoD = /^\d{4}-\d{2}-\d{2}$/;
 async function ghBlocks(env, ghId, from, to) {   // blocks touching the nights from..to (to exclusive)
   const {results} = await env.DB.prepare("SELECT * FROM gh_blocks WHERE gh_id = ? AND from_date < ? AND to_date >= ? ORDER BY from_date").bind(ghId, to, from).all();
@@ -1366,9 +1367,11 @@ const nz = (v) => v == null ? "" : v;
 // the partner's totalAmountINR = room amount (incl. hotel GST) + the transaction fee + GST on it; split it the way the reports do
 function apiAmounts(x, c) {
   const total = +(x.totalAmountINR ?? x.totalAmount); if (!(total > 0)) return {};
-  const fee = +c.fee || 0, feeGst = r2(fee * (+c.fee_gst || 0) / 100), room = Math.max(total - fee - feeGst, 0), cxl = /cancel/i.test(x.status || "");
-  // the room amount already includes the hotel's taxes: it is not split into tariff and GST
-  return {"Total Tariff": "", "GST Charges": "", "Net Amount Charged": cxl ? (+x.totalCancellationCharges || 0) : r2(room), "Transaction Fee": fee, "Transaction Fee GST Charged": feeGst};
+  // the partner total is the room amount with hotel GST (no transaction fee in it). Hotel GST slab: 5% when the base fare is
+  // up to Rs 7,500 a night, 18% above; a night up to 7,875 incl. 5% GST is therefore in the 5% slab
+  const fee = +c.fee || 0, feeGst = r2(fee * (+c.fee_gst || 0) / 100), cxl = /cancel/i.test(x.status || ""), nights = Math.max(+x.totalNumberOfNights || 1, 1);
+  const g = total / nights <= GST_SLAB.limit * (1 + GST_SLAB.low / 100) ? GST_SLAB.low : GST_SLAB.high, base = r2(total / (1 + g / 100));
+  return {"Total Tariff": base, "GST Charges": cxl ? 0 : r2(total - base), "Net Amount Charged": cxl ? (+x.totalCancellationCharges || 0) : r2(total), "Transaction Fee": fee, "Transaction Fee GST Charged": feeGst};
 }
 function apiRow(x, c = SYNC_DEF) {
   const r = {}; TX_COLS.forEach((k) => { r[k] = ""; });
@@ -1421,7 +1424,7 @@ async function syncRun(env, cid, by, mode) {
       if (old.has(code)) { const o = old.get(code);
         // check the amount split against the uploaded report (same booking, both confirmed): proves the settings are right
         if (a["Net Amount Charged"] !== "" && +o["Net Amount Charged"] > 0 && !/cancel/i.test(a.Status + " " + o.Status)) { res.amt_checked++; if (Math.abs(+o["Net Amount Charged"] - a["Net Amount Charged"]) <= 1) res.amt_match++;
-          else if ((res.amt_samples = res.amt_samples || []).length < 8) res.amt_samples.push({code, nights: o["Stay Days"], report_tariff: o["Total Tariff"], report_gst: o["GST Charges"], report_net: o["Net Amount Charged"], report_fee: o["Transaction Fee"], api_total: r2(+a["Net Amount Charged"] + (+a["Transaction Fee"] || 0) + (+a["Transaction Fee GST Charged"] || 0)), api_rate: a["Tariff Per Day"]}); }
+          else if ((res.amt_samples = res.amt_samples || []).length < 8) res.amt_samples.push({code, nights: o["Stay Days"], report_tariff: o["Total Tariff"], report_gst: o["GST Charges"], report_net: o["Net Amount Charged"], report_fee: o["Transaction Fee"], api_total: a["Net Amount Charged"], api_rate: a["Tariff Per Day"]}); }
         rows.push(apiMerge(o, a)); continue; }
       if (removed.has(code)) { res.skipped_removed++; continue; }   // the Zuna team removed it on purpose
       if (/planned/i.test(a.Status)) { res.skipped_other++; continue; }

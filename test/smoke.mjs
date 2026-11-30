@@ -506,7 +506,7 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
       check('live sync: partner gets the token and a one-month booking range', seen.some((q) => q.headers.authorization === 'Bearer ' + TOKEN && /T23:59:59Z$/.test(JSON.parse(q.body || '{}').bookingDateRange?.endDate || '')));
       const row = (inv) => { const t = DB.raw.prepare('SELECT row, status FROM transactions WHERE client_id = ? AND code = ?').get(sco, inv); return t ? JSON.parse(t.row) : null; };
       const r1 = row('HB' + fy + '/900001'), r2 = row('HB' + fy + '/900002'), r3 = row('HB' + fy + '/900003');
-      check('live sync: total less transaction fee is the net amount, hotel taxes not split', !!r1 && r1['Net Amount Charged'] === 12882 && r1['Total Tariff'] === '' && r1['GST Charges'] === '' && r1['Transaction Fee'] === 100 && r1['Transaction Fee GST Charged'] === 18, JSON.stringify(r1));
+      check('live sync: total is the net amount, split by the 5% GST slab, fee added separately', !!r1 && r1['Net Amount Charged'] === 13000 && r1['Total Tariff'] === 12380.95 && r1['GST Charges'] === 619.05 && r1['Transaction Fee'] === 100 && r1['Transaction Fee GST Charged'] === 18, JSON.stringify(r1));
       check('live sync: cancelled booking nets only its charge', !!r3 && r3['Net Amount Charged'] === 1200);
       check('live sync: amounts checked against the uploaded report', rs.amt_checked === 0);
       check('live sync: new booking stored under the HB invoice with mapped fields', !!r1 && r1['Guest Name'] === 'Guest 900001' && r1['Booking Code'] === 'HC-900001' && r1['Check-In Date'] === day(20) && r1['Stay Days'] === 2 && r1['Emp Code'] === 'E900001' && r1['Booked Date'] === day(2));
@@ -528,7 +528,7 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
       const runCron = async (min) => { const n0 = seen.length; await worker.scheduled({cron: '*/15 * * * *', scheduledTime: Date.UTC(2026, 0, 1, 10, min)}, env, {waitUntil: (p) => p}); await new Promise((r) => setTimeout(r, 50)); return seen.slice(n0); };
       const calls = await runCron(15);
       check('live sync: the 15-minute trigger covers the whole period and picks up new bookings', calls.length >= 2 && !!row('HB' + nowFy + '/900006') && !!row('HB' + fy + '/900008'));
-      { const r7 = row('HB' + nowFy + '/900007'); check('live sync: one-night booking nets total less Rs 118', !!r7 && r7['Net Amount Charged'] === 10030, JSON.stringify(r7)); }
+      { const r7 = row('HB' + nowFy + '/900007'); check('live sync: base fare above Rs 7,500 a night gets 18% GST', !!r7 && r7['Net Amount Charged'] === 10148 && r7['Total Tariff'] === 8600 && r7['GST Charges'] === 1548, JSON.stringify(r7)); }
       x = await A('sync/save', {client_id: sco, jwt_secret: SECRET, jwt_client: 'C1', jwt_corporate: 'K9'});
       check('live sync: signing secret saved, never sent back', x.status === 200 && x.j.sync.signing.has_secret && x.j.sync.signing.client === 'C1' && !JSON.stringify(x.j).includes(SECRET) && x.j.synced && x.j.synced.ok, JSON.stringify(x.j.synced));
       check('live sync: portal signs its own token the partner accepts', signedCalls > 0);

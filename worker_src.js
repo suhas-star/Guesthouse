@@ -1420,7 +1420,8 @@ async function syncRun(env, cid, by, mode) {
     for (const [code, a] of got) {
       if (old.has(code)) { const o = old.get(code);
         // check the amount split against the uploaded report (same booking, both confirmed): proves the settings are right
-        if (a["Net Amount Charged"] !== "" && +o["Net Amount Charged"] > 0 && !/cancel/i.test(a.Status + " " + o.Status)) { res.amt_checked++; if (Math.abs(+o["Net Amount Charged"] - a["Net Amount Charged"]) <= 1) res.amt_match++; }
+        if (a["Net Amount Charged"] !== "" && +o["Net Amount Charged"] > 0 && !/cancel/i.test(a.Status + " " + o.Status)) { res.amt_checked++; if (Math.abs(+o["Net Amount Charged"] - a["Net Amount Charged"]) <= 1) res.amt_match++;
+          else if ((res.amt_samples = res.amt_samples || []).length < 8) res.amt_samples.push({code, nights: o["Stay Days"], report_tariff: o["Total Tariff"], report_gst: o["GST Charges"], report_net: o["Net Amount Charged"], report_fee: o["Transaction Fee"], api_total: r2(+a["Net Amount Charged"] + (+a["Transaction Fee"] || 0) + (+a["Transaction Fee GST Charged"] || 0)), api_rate: a["Tariff Per Day"]}); }
         rows.push(apiMerge(o, a)); continue; }
       if (removed.has(code)) { res.skipped_removed++; continue; }   // the Zuna team removed it on purpose
       if (/planned/i.test(a.Status)) { res.skipped_other++; continue; }

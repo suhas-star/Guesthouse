@@ -468,8 +468,12 @@ async function adminState(env, user) {
     const [users, guesthouses] = await Promise.all([clientUsers(env, c.id), clientGuestHouses(env, c, true)]);
     const names = new Set(guesthouses.map((g) => g.property));
     const el = eligOf(c);
+    // who made each portal booking (Book a room): a client user or a Zuna admin; admin-panel entries have no trip row
+    const {results: tr} = await env.DB.prepare("SELECT t.property, t.title, t.name, t.check_in, t.booked_by, u.role FROM trips t LEFT JOIN users u ON u.email = t.booked_by WHERE t.client_id = ? AND t.status = 'Confirmed'").bind(c.id).all();
+    const byTrip = new Map(tr.map((t) => [t.property + "|" + guestKey({guest: guestOf(t), check_in: t.check_in}), t]));
+    const src = (x) => { const t = byTrip.get(x.property + "|" + guestKey(x)); return t ? {source: t.role === "admin" ? "zuna" : "portal", made_by: t.booked_by || ""} : {source: manualKeys.has(guestKey(x)) ? "zuna" : "", made_by: ""}; };
     return {id: c.id, name: c.name, svc_fee: +c.svc_fee || 0, legal_name: c.legal_name || "", mail_cc: c.mail_cc || "", mail_bcc: c.mail_bcc || "", elig_male: el && el.Male && el.Male.length ? gradeText(el.Male, []) : "", elig_female: el && el.Female && el.Female.length ? gradeText(el.Female, []) : "", active: !!c.active, logo: c.logo_file ? "/files/" + c.logo_file : "", grades: (c.grades || DEFAULT_GRADES).split(",").filter(Boolean), users, guesthouses,
-      bookings: bk.rows.filter((x) => names.has(x.property) && x.status !== "Cancelled").map((x) => Object.assign({}, x, {manual: manualKeys.has(guestKey(x))})), ...(await ratesState(env, guesthouses.map((g) => g.id)))}; }));
+      bookings: bk.rows.filter((x) => names.has(x.property) && x.status !== "Cancelled").map((x) => Object.assign({}, x, {manual: manualKeys.has(guestKey(x))}, src(x))), ...(await ratesState(env, guesthouses.map((g) => g.id)))}; }));
   return {clients: out, me: user.email};
 }
 // ---- guest house documents (agreements, licences…) ----
@@ -1125,7 +1129,7 @@ async function bookApi(req, env, user, path) {
     if (tr.status === "Cancelled") return json({error: "A cancelled booking can't be changed. Make a new booking instead."}, 409);
     if (tr.check_out <= istToday()) return json({error: "This stay has already ended."}, 409); return placeTrip(env, user, cid, b, tr); }
   if (path === "/api/book/cancel/preview") { const tr = await tripFor(env, user, cid, b.id); if (!tr) return json({error: "Booking not found."}, 404); const client = await bookClient(env, cid);
-    const gh = (await clientGuestHouses(env, client, true)).find((g) => g.property === tr.property); return json(await cxlQuote(env, gh, tr)); }
+    const gh = (await clientGuestHouses(env, client, true)).find((g) => g.property === tr.property); return json(Object.assign(await cxlQuote(env, gh, tr), {mail: !!env.RESEND_API_KEY})); }   // mail: whether the guest can be told by email
   if (path === "/api/book/cancel") return cancelTrip(env, user, cid, b);
   if (path === "/api/book/resend") { const tr = await tripFor(env, user, cid, b.id); if (!tr) return json({error: "Booking not found."}, 404); const client = await bookClient(env, cid);
     const gh = (await clientGuestHouses(env, client, true)).find((g) => g.property === tr.property) || {property: tr.property};
@@ -1163,7 +1167,7 @@ function txParse(header, data) {
   const missing = TX_NEED.filter((c) => !(c in idx));
   if (!("Invoice No" in idx) && !("Booking Code" in idx)) missing.unshift("Invoice No");
   if (missing.length) return {error: "This doesn't look like the transaction report. Missing column" + (missing.length > 1 ? "s: " : ": ") + missing.join(", ") + "."};
-  const rows = [], problems = [], seen = new Map(); let dupSame = 0, dupDiff = 0;
+  const rows = [], problems = [], seen = new Map(); let dupSame = 0, dupDiff = 0, skipped = 0;
   (data || []).forEach((arr, n) => {
     if (!Array.isArray(arr) || arr.every((v) => v == null || v === "")) return;
     const r = {}; for (const c of TX_COLS) { let v = c in idx ? arr[idx[c]] : ""; if (v == null) v = "";
@@ -1172,14 +1176,17 @@ function txParse(header, data) {
       else v = typeof v === "number" ? v : String(v).trim().slice(0, 400);
       r[c] = v; }
     const code = txKey(r);
-    if (!code) { problems.push({line: n + 2, issue: "No Invoice No or Booking Code; row skipped"}); return; }
-    if (code.startsWith("BC:")) problems.push({line: n + 2, code: code.slice(3), issue: "No Invoice No; matched by Booking Code instead"});
-    if (!r["Check-In Date"] || !r["Check-Out Date"] || r["Check-Out Date"] < r["Check-In Date"]) problems.push({line: n + 2, code, issue: "Check-out is before check-in"});
-    if (seen.has(code)) { const same = JSON.stringify(seen.get(code)) === JSON.stringify(r); same ? dupSame++ : dupDiff++; if (!same) problems.push({line: n + 2, code, issue: "The same " + txKeyLabel(code) + " appears twice with different details; the later row is used"}); }
+    if (!code) { skipped++; problems.push({line: n + 2, issue: "No Invoice No or Booking Code; row skipped"}); return; }
+    const lab = txKeyLabel(code), isD = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d);   // readable label, never the internal "BC:" key
+    // a stay without readable dates, or that ends before it starts, can't be reported on: it is left out of the import
+    if (!isD(r["Check-In Date"]) || !isD(r["Check-Out Date"])) { skipped++; problems.push({line: n + 2, code: lab, issue: "Check-in or check-out date is missing; row skipped"}); return; }
+    if (r["Check-Out Date"] < r["Check-In Date"]) { skipped++; problems.push({line: n + 2, code: lab, issue: "Check-out is before check-in; row skipped"}); return; }
+    if (code.startsWith("BC:")) problems.push({line: n + 2, code: lab, issue: "No Invoice No; matched by booking code instead"});
+    if (seen.has(code)) { const same = JSON.stringify(seen.get(code)) === JSON.stringify(r); same ? dupSame++ : dupDiff++; if (!same) problems.push({line: n + 2, code: lab, issue: "The same " + lab + " appears twice with different details; the later row is used"}); }
     seen.set(code, r);
   });
   for (const r of seen.values()) rows.push(r);
-  return {rows, problems, dupSame, dupDiff};
+  return {rows, problems, dupSame, dupDiff, skipped};
 }
 const txFlags = (r) => { const t = +r["Tariff Per Day"] || 0, e = +String(r["Eligibility Criteria"]).replace(/,/g, "") || 0; return {over: !!(e && t > e), cancelled: /cancel/i.test(r.Status || "")}; };
 async function txImport(env, cid, b, user, dry) {
@@ -1197,11 +1204,11 @@ async function txImport(env, cid, b, user, dry) {
   const added = [], changed = [], same = [];
   p.rows.forEach((r) => { const code = txKey(r), was = old.get(code), now = JSON.stringify(r);
     if (!was) added.push(r); else if (was === now) same.push(r); else { const o = JSON.parse(was); changed.push({r, prev: was, fields: TX_COLS.filter((c) => String(o[c] ?? "") !== String(r[c] ?? "")).map((c) => ({col: c, from: o[c] ?? "", to: r[c] ?? ""}))}); } });
-  const all = p.rows, sum = (k) => all.reduce((t, r) => t + (+r[k] || 0), 0);
-  const summary = {rows: all.length, added: added.length, changed: changed.length, unchanged: same.length, dup_same: p.dupSame, dup_diff: p.dupDiff, problems: p.problems.slice(0, 50), problem_count: p.problems.length,
+  const all = p.rows;
+  const summary = {rows: all.length, added: added.length, changed: changed.length, unchanged: same.length, dup_same: p.dupSame, dup_diff: p.dupDiff, skipped: p.skipped, problems: p.problems.slice(0, 50), problem_count: p.problems.length,
     over_policy: all.filter((r) => txFlags(r).over).length, cancelled: all.filter((r) => txFlags(r).cancelled).length, no_emp: all.filter((r) => !String(r["Emp Code"]).trim()).length,
     booked_from: all.reduce((m, r) => r["Booked Date"] && (!m || r["Booked Date"] < m) ? r["Booked Date"] : m, ""), booked_to: all.reduce((m, r) => r["Booked Date"] > m ? r["Booked Date"] : m, ""),
-    net: Math.round(sum("Net Amount Charged") * 100) / 100,
+    net: Math.round(all.filter((r) => !txFlags(r).cancelled).reduce((t, r) => t + (+r["Net Amount Charged"] || 0), 0) * 100) / 100,   // confirmed bookings only
     changes: changed.slice(0, 25).map((c) => ({code: txKey(c.r), guest: c.r["Guest Name"], fields: c.fields.slice(0, 6)})),
     sample_new: added.slice(0, 5).map((r) => ({code: txKey(r), guest: r["Guest Name"], hotel: r["Property Name"], booked: r["Booked Date"]}))};
   // possible duplicates: same guest name and stay dates under a different invoice (already in the portal, or twice in this file)
@@ -1334,6 +1341,9 @@ const jwtInfo = (t) => { try { let s = String(t).split(".")[1].replace(/-/g, "+"
 const syncView = (c) => ({api_url: c.api_url, relay_url: c.relay_url, months: +c.months, fee: +c.fee, fee_gst: +c.fee_gst, hotel_gst: +c.hotel_gst, gst_slab: c.gst_slab ? 1 : 0, ready: syncReady(c), signing: {has_secret: !!c.jwt_secret, iss: c.jwt_iss || "", aud: c.jwt_aud || "", client: c.jwt_client || "", corporate: c.jwt_corporate || ""}, skip_free_cxl: c.skip_free_cxl ? 1 : 0, enabled: c.enabled ? 1 : 0, has_key: !!c.relay_key, has_token: !!c.token,
   token: c.token ? jwtInfo(c.token) : null, last_run: c.last_run || null, last_ok: c.last_ok || null, last_error: c.last_error || null, last_result: jparse(c.last_result, null)});
 const b64text = (b) => new TextDecoder().decode(Uint8Array.from(atob(b || ""), (ch) => ch.charCodeAt(0)));
+// a plain sentence for a relay that can't be reached (never the raw "fetch failed")
+const relayDown = (c, e) => { let host = String(c.relay_url || ""); try { host = new URL(host).host; } catch (x) {}
+  return "The relay at " + (host || "the saved address") + (/timeout|abort/i.test((e && (e.name + " " + e.message)) || "") ? " did not answer in time." : " could not be reached.") + " Check that the droplet is running."; };
 // one call to the partner API through the relay; 5xx and network errors are retried twice, 401/403 are not
 async function partnerCall(c, method, path, body) {
   if (!c.relay_url || !c.relay_key) throw new Error("The relay address and key are not saved yet.");
@@ -1345,7 +1355,7 @@ async function partnerCall(c, method, path, body) {
     if (i) await new Promise((ok) => setTimeout(ok, 1500 * i * i));
     let r, o;
     try { r = await fetch(String(c.relay_url).replace(/\/+$/, "") + "/forward", {method: "POST", headers: {"content-type": "application/json", "x-relay-key": c.relay_key}, body: JSON.stringify(req), signal: AbortSignal.timeout(70000)}); o = await r.json().catch(() => ({})); }
-    catch (e) { last = new Error("The relay did not answer (" + (e.message || "network error") + ")."); continue; }
+    catch (e) { last = new Error(relayDown(c, e)); continue; }
     if (r.status === 401) throw new Error("The relay refused the key. Check the relay key.");
     if (!r.ok) { last = new Error("Relay: " + (o.error || "HTTP " + r.status)); if (r.status === 403 || r.status === 400) throw last; continue; }
     const txt = b64text(o.body_b64); let data = null; try { data = JSON.parse(txt); } catch (e) { /* not JSON */ }
@@ -1474,11 +1484,11 @@ async function syncApi(env, user, path, b) {
   if (path === "/api/admin/sync/test") {   // relay up? which IP do partners see? does the partner accept us? (this month's totals)
     const c = await syncCfg(env, cid), steps = [];
     try { const r = await fetch(String(c.relay_url).replace(/\/+$/, "") + "/health", {signal: AbortSignal.timeout(15000)}); steps.push({step: "Relay reachable", ok: r.ok, detail: r.ok ? c.relay_url : "HTTP " + r.status}); }
-    catch (e) { steps.push({step: "Relay reachable", ok: false, detail: e.message || "no answer"}); return json({steps}); }
+    catch (e) { steps.push({step: "Relay reachable", ok: false, detail: relayDown(c, e)}); return json({steps}); }
     if (!c.relay_key) { steps.push({step: "Relay key", ok: false, detail: "Not saved yet"}); return json({steps}); }
     try { const r = await fetch(String(c.relay_url).replace(/\/+$/, "") + "/ip", {headers: {"x-relay-key": c.relay_key}, signal: AbortSignal.timeout(15000)}); const o = await r.json().catch(() => ({}));
       steps.push(r.ok ? {step: "Outgoing IP", ok: true, detail: o.ip || "?"} : {step: "Relay key", ok: false, detail: r.status === 401 ? "The relay refused the key" : (o.error || "HTTP " + r.status)}); if (!r.ok) return json({steps}); }
-    catch (e) { steps.push({step: "Outgoing IP", ok: false, detail: e.message}); return json({steps}); }
+    catch (e) { steps.push({step: "Outgoing IP", ok: false, detail: relayDown(c, e)}); return json({steps}); }
     try { const {data} = await partnerCall(c, "POST", SYNC_PATH.totals, {bookingDateRange: monthRanges(0)[0]});
       steps.push({step: "Partner API", ok: true, detail: "This month: " + (data.totalBookings || 0) + " bookings, " + (data.totalCancelledBookings || 0) + " cancelled", totals: data}); }
     catch (e) { steps.push({step: "Partner API", ok: false, detail: e.message}); }

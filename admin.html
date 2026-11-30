@@ -268,7 +268,7 @@ const renderBackups = (D) => {
       tr.appendChild(h('td', 'px-5 py-2.5 tabular-nums text-zuna-600', kb(x.bytes || 0)));
       const c = h('td', 'px-4 py-2 text-right'); const d = ib('button', 'btn !py-1.5 text-xs', 'Download', 'download'); d.onclick = async () => { d.disabled = true;
         try { const r = await fetch('/api/admin/backup/download', {method: 'POST', headers: {'content-type': 'application/json'}, credentials: 'same-origin', body: JSON.stringify({key: x.key})}); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Download failed.');
-          const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'Zuna-portal-backup-' + x.at.slice(0, 16).replace(/[:T]/g, '-') + '.json.gz'; document.body.appendChild(a); a.click(); a.remove(); }
+          const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'Zuna-portal-backup-' + new Date(Date.parse(x.at) + 330 * 60e3).toISOString().slice(0, 16).replace(/[:T]/g, '-') + '-IST.json.gz';   /* named in IST like the list */ document.body.appendChild(a); a.click(); a.remove(); }
         catch (er) { toast(er.message, true); } d.disabled = false; }; c.appendChild(d); tr.appendChild(c); tb.appendChild(tr); });
     t.appendChild(tb); sc.appendChild(t); card.appendChild(sc); };
   const loadB = async () => { try { paint(await api('backups', {})); } catch (er) { card.replaceChildren(h('p', 'px-5 py-10 text-center text-sm text-rose-600', er.message)); } };
@@ -290,9 +290,9 @@ const render = () => {
   if (!c) { D.appendChild(h('div', 'card p-10 text-center text-sm text-zuna-500', 'Create your first client to get started.')); return; }
   const top = h('div', 'flex flex-wrap items-center gap-3 mb-4');
   top.appendChild(h('h1', 'text-xl font-bold', c.name));
-  const tabs = h('div', 'ml-auto flex gap-1 rounded-xl bg-white ring-1 ring-zuna-100 p-1');
+  const tabs = h('div', 'ml-auto tabstrip gap-1 rounded-xl bg-white ring-1 ring-zuna-100 p-1');
   (CLIENT_MODE ? [] : [['gh', 'Guest houses', 'building-2'], ['bookings', 'Bookings', 'calendar-days'], ['tx', 'Hotel reports', 'file-spreadsheet'], ['rates', 'Rates & blocks', 'indian-rupee'], ['users', 'Users', 'users'], ['settings', 'Client settings', 'sliders-horizontal']]).forEach(([k, l, ic]) => { const b = ib('button', 'tab rounded-lg px-3 py-1.5 text-xs font-semibold text-zuna-600 transition-colors hover:text-zuna-900', l, ic); if (tab === k) b.dataset.on = ''; b.onclick = () => { tab = k; render(); }; tabs.appendChild(b); });
-  if (!CLIENT_MODE) top.appendChild(tabs); D.appendChild(top);
+  if (!CLIENT_MODE) top.appendChild(tabs); D.appendChild(top); { const on = tabs.querySelector('[data-on]'); if (on && tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft += on.getBoundingClientRect().left - tabs.getBoundingClientRect().left - (tabs.clientWidth - on.offsetWidth) / 2; }
   ({gh: renderGH, bookings: renderBookings, tx: renderTx, rates: renderRates, users: renderUsers, settings: renderSettings})[tab](D, c);
 };
 
@@ -314,7 +314,7 @@ const renderRates = (D, c) => {
   if (!ghs.some((g) => g.id === RT.gh[c.id])) RT.gh[c.id] = ghs[0].id; const g = ghs.find((x) => x.id === RT.gh[c.id]);
   const types = g.room_types || [], tName = (id) => id ? ((types.find((t) => t.id === id) || {}).name || 'Room type') : 'Whole guest house';
   const cancels = (c.cancels || []).filter((r) => r.gh_id === g.id), allRates = (c.rates || []).filter((r) => r.gh_id === g.id), blocks = (c.blocks || []).filter((b) => b.gh_id === g.id), pf0 = RT.plan || '', rates = allRates.filter((r) => !pf0 || r.plan === pf0);
-  const view = RT.view || 'rates', today = new Date().toISOString().slice(0, 10);
+  const view = RT.view || 'rates', today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);   // IST, like the price check
   const iconBtn = (ic, lab, cls) => { const x = h('button', 'iconbtn ' + (cls || '')); x.type = 'button'; x.title = lab; x.setAttribute('aria-label', lab); x.appendChild(icon(ic, 'w-4 h-4')); return x; };
   const shell = h('div', 'card overflow-hidden'); D.appendChild(shell);
 
@@ -338,7 +338,7 @@ const renderRates = (D, c) => {
 
   // sub-views + the action for the open one
   const sb = h('div', 'flex flex-wrap items-center gap-3 px-5 py-2.5 bg-zuna-50/50 border-b border-zuna-100');
-  const seg = h('div', 'flex gap-1 rounded-xl bg-white ring-1 ring-zuna-100 p-1'); seg.setAttribute('role', 'tablist');
+  const seg = h('div', 'tabstrip gap-1 rounded-xl bg-white ring-1 ring-zuna-100 p-1'); seg.setAttribute('role', 'tablist');
   [['rates', 'Rates', allRates.length], ['blocks', 'Blackout dates', blocks.length], ['cancel', 'Cancellation', cancels.length], ['price', 'Price check', null]].forEach(([k, l, n]) => { const b = h('button', 'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ' + (view === k ? 'bg-zuna-900 text-white' : 'text-zuna-600 hover:text-zuna-900'));
     b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', view === k ? 'true' : 'false'); b.appendChild(document.createTextNode(l)); if (n != null) b.appendChild(h('span', 'rounded-full px-1.5 text-[10px] tabular-nums ' + (view === k ? 'bg-white/20' : 'bg-zuna-100'), String(n))); b.onclick = () => { RT.view = k; render(); }; seg.appendChild(b); });
   sb.appendChild(seg);
@@ -371,11 +371,15 @@ const renderRates = (D, c) => {
     const all = h('input'); all.type = 'checkbox'; all.className = 'w-4 h-4 accent-[#02C988]'; all.setAttribute('aria-label', 'Select all rates'); all.checked = rates.length > 0 && rates.every((r) => RT.sel.has(r.id));
     all.onchange = () => { rates.forEach((r) => (all.checked ? RT.sel.add(r.id) : RT.sel.delete(r.id))); render(); }; t.querySelector('th').appendChild(all);
     const amt = (v) => { const x = h('td', 'px-5 py-3 whitespace-nowrap tabular-nums'); if (!v) { x.appendChild(h('span', 'text-zuna-300', '—')); return x; } x.appendChild(h('b', 'font-semibold', money(v))); x.appendChild(h('span', 'ml-1.5 text-xs text-zuna-500', '+ ' + Math.round(fareTax(v) * 100) + '%')); return x; };
-    rates.forEach((r) => { const tr = h('tr', 'hover:bg-zuna-50/50'); const live = r.from <= today && r.to >= today, fare = r.nil ? 0 : r.fare;
+    // the rate that applies tonight per room type + plan, picked as the price check does (latest start date, then newest); other live ones are overridden
+    const pl = (x) => PLANS.some((p) => p[0] === x.plan) ? x.plan : 'EP', wins = new Map();
+    rates.filter((x) => x.from <= today && x.to >= today).forEach((x) => { const k = (+x.room_type_id || 0) + '|' + pl(x), w = wins.get(k); if (!w || x.from > w.from || (x.from === w.from && x.id > w.id)) wins.set(k, x); });
+    rates.forEach((r) => { const tr = h('tr', 'hover:bg-zuna-50/50'); const cur = r.from <= today && r.to >= today, live = cur && wins.get((+r.room_type_id || 0) + '|' + pl(r)) === r, fare = r.nil ? 0 : r.fare;
       const cb = h('td', 'pl-5 pr-1 py-3'); const ck = h('input'); ck.type = 'checkbox'; ck.className = 'w-4 h-4 accent-[#02C988]'; ck.checked = RT.sel.has(r.id); ck.setAttribute('aria-label', 'Select rate'); ck.onchange = () => { ck.checked ? RT.sel.add(r.id) : RT.sel.delete(r.id); all.checked = rates.every((x) => RT.sel.has(x.id)); paintSel(); }; cb.appendChild(ck);
       const c0 = h('td', 'px-5 py-3'); c0.appendChild(planChip(r.plan)); c0.title = (PLANS.find((p) => p[0] === r.plan) || [])[1] || '';
       const c1 = h('td', 'px-5 py-3 font-semibold whitespace-nowrap', tName(r.room_type_id));
       const c2 = h('td', 'px-5 py-3 whitespace-nowrap'); c2.appendChild(document.createTextNode(fD(r.from) + ' – ' + fD(r.to))); if (live) c2.appendChild(h('span', 'ml-2 rounded-full bg-mint-50 ring-1 ring-mint-200 px-2 py-0.5 text-[10.5px] font-bold text-mint-700', 'In use'));
+      else if (cur) { const o = h('span', 'ml-2 rounded-full bg-zuna-50 ring-1 ring-zuna-100 px-2 py-0.5 text-[10.5px] font-bold text-zuna-400', 'Overridden'); o.title = 'A newer rate for the same room type and plan applies to these nights'; c2.appendChild(o); tr.classList.add('opacity-60'); }
       let c3, c4, c4b; if (r.nil) { c3 = h('td', 'px-5 py-3', ''); c3.colSpan = 3; c3.appendChild(h('span', 'rounded-md bg-zuna-900 text-white px-2 py-0.5 text-xs font-bold', 'Nil')); c3.appendChild(h('span', 'ml-2 text-xs text-zuna-500', 'only the service charge applies')); }
       else { c3 = amt(fare); c4 = amt(r.fare_double); c4b = amt(r.extra_bed); }
       const c5 = h('td', 'px-5 py-3 text-xs text-zuna-500 max-w-[220px] truncate', r.note || ''); c5.title = r.note || '';
@@ -447,7 +451,7 @@ const rateForm = (c, g, r) => { const types = g.room_types || [], f = h('div', '
     if (nil) ln('Basic fare', 'Nil', true); else { const s1 = +fa.value || 0, d1 = +fd.value || 0, x1 = +fx.value || 0; ln('Single', s1 ? wt(s1) : '—', true); ln('Double', d1 ? wt(d1) : s1 ? 'same as single' : '—'); if (x1) ln('Extra bed', wt(x1)); }
     pv.appendChild(h('p', 'text-xs text-zuna-500 mt-1.5', 'Plus ' + c.name + "'s service charge " + money(c.svc_fee || 0) + ' + 18% GST, once per booking.')); };
   [fa, fd, fx].forEach((x) => x.addEventListener('input', paint)); nilSw.input.addEventListener('change', paint); paint();
-  const save = ib('button', 'btn-primary w-full justify-center', r ? 'Save rate' : 'Add rate', 'check'); f.appendChild(save);
+  const save = ib('button', 'btn-primary w-full justify-center', r ? 'Save rate' : 'Add rate', 'check'); f.appendChild(h('div', 'mfoot')).appendChild(save);
   save.onclick = async () => { save.disabled = true; try { await api('rate', {gh_id: g.id, id: r ? r.id : undefined, room_type_id: +ap.value, plans: [...chosen], from: dp.from.value, to: dp.to.value, nil: nilSw.input.checked, fare: +fa.value || 0, fare_double: +fd.value || 0, extra_bed: +fx.value || 0, note: nt.value}); closeModal(); toast(r ? 'Rate saved' : chosen.size > 1 ? chosen.size + ' rates added (' + [...chosen].join(', ') + ')' : 'Rate added'); load(true); } catch (er) { toast(er.message, true); save.disabled = false; } };
   modal((r ? 'Edit rate · ' : 'Add rate · ') + g.property, f); };
 // bulk update: one rate / blackout / cancellation policy for several guest houses or room types at once
@@ -455,7 +459,7 @@ const bulkForm = (c, kind0) => { let kind = kind0; const ghs = c.guesthouses, f 
   const pick = {gh: new Set(ghs.map((g) => g.id)), scope: 'gh', rt: new Set()};
   const seg = h('div', 'flex gap-1 rounded-xl bg-zuna-50 ring-1 ring-zuna-100 p-1'); f.appendChild(seg);
   const who = h('div', 'space-y-2'); f.appendChild(who); const what = h('div', 'space-y-4'); f.appendChild(what); const sum = h('div', 'rounded-xl bg-zuna-50 ring-1 ring-zuna-100 px-4 py-3 text-sm'); f.appendChild(sum);
-  const save = ib('button', 'btn-primary w-full justify-center', 'Save for all selected', 'check'); f.appendChild(save); let fields = {};
+  const save = ib('button', 'btn-primary w-full justify-center', 'Save for all selected', 'check'); f.appendChild(h('div', 'mfoot')).appendChild(save); let fields = {};
   const items = () => pick.scope === 'gh' ? ghs.filter((g) => pick.gh.has(g.id)).map((g) => ({gh_id: g.id, room_type_id: 0}))
     : ghs.filter((g) => pick.gh.has(g.id)).flatMap((g) => (g.room_types || []).filter((t) => pick.rt.has(t.id)).map((t) => ({gh_id: g.id, room_type_id: t.id})));
   const paintSum = () => { const n = items().length, k = kind === 'rate' ? (fields.plans ? fields.plans().size : 1) : 1; sum.replaceChildren();
@@ -544,7 +548,7 @@ const renderGH = (D, c) => {
     const th = h('div', 'w-20 h-20 rounded-xl bg-zuna-50 ring-1 ring-zuna-100 overflow-hidden shrink-0 grid place-items-center text-zuna-300 text-xs'); const i = h('img', 'w-full h-full object-cover'); i.src = x.photos && x.photos[0] ? x.photos[0].url : ZUI.art.gh; i.alt = ''; th.appendChild(i);
     const m = h('div', 'min-w-0 flex-1'); const t = h('div', 'flex items-start gap-2'); t.appendChild(h('p', 'font-bold leading-tight', x.property));
     t.appendChild(h('span', 'ml-auto shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ' + (x.status === 'Live' ? 'bg-mint-50 text-mint-700 ring-1 ring-mint-200 shine' : 'bg-zuna-50 text-zuna-500 ring-1 ring-zuna-100'), x.status)); m.appendChild(t);
-    m.appendChild(h('p', 'text-xs text-zuna-500 mt-0.5', [x.city, x.rooms + ' rooms', (x.room_types || []).length + ' room types'].filter(Boolean).join(' · ')));
+    m.appendChild(h('p', 'text-xs text-zuna-500 mt-0.5', [x.city, x.rooms + (+x.rooms === 1 ? ' room' : ' rooms'), (x.room_types || []).length + ((x.room_types || []).length === 1 ? ' room type' : ' room types')].filter(Boolean).join(' · ')));
     m.appendChild(h('p', 'text-xs text-zuna-500 truncate', 'Eligible: ' + (x.eligible || '—')));
     const hidden = Object.entries(x.show || {}).filter(([, v]) => !v).map(([k]) => k); m.appendChild(h('p', 'text-[11px] mt-1 ' + (hidden.length ? 'text-amber-700' : 'text-mint-700'), hidden.length ? 'Hidden from client: ' + hidden.join(', ') : 'All details visible to client'));
     const dc = x.documents || [], bad = dc.filter((d) => d.state === 'expired').length, soon = dc.filter((d) => d.state === 'expiring').length;
@@ -724,7 +728,8 @@ const renderBookings = (D, c) => {
   const nameKey = (b) => b.guest.replace(/^(mr|ms|mrs|dr)\.?\s+/i, '').toLowerCase();
   const cols = [
     {k: 'guest', label: 'Guest', sort: nameKey, render: (b) => { const sub = h('p', 'text-xs text-zuna-500 mt-0.5 flex items-center gap-1.5 whitespace-nowrap'); sub.appendChild(document.createTextNode(['Grade ' + (b.grade || '—'), b.base, b.concur_tr].filter((x) => x && x !== 'Not stated').join(' · ')));
-      if (b.manual) sub.appendChild(badge('Zuna entry', '!px-1.5 !py-0 bg-zuna-50 text-zuna-600 ring-1 ring-zuna-100')); return [h('p', 'font-semibold whitespace-nowrap', b.guest), sub]; }},
+      if (b.source === 'portal') { const x = badge('Booked in portal', '!px-1.5 !py-0 bg-mint-50 text-mint-700 ring-1 ring-mint-200'); if (b.made_by) x.title = 'Booked by ' + b.made_by; sub.appendChild(x); }
+      else if (b.source === 'zuna') { const x = badge('Zuna entry', '!px-1.5 !py-0 bg-zuna-50 text-zuna-600 ring-1 ring-zuna-100'); if (b.made_by) x.title = 'Booked by ' + b.made_by; sub.appendChild(x); } return [h('p', 'font-semibold whitespace-nowrap', b.guest), sub]; }},
     {k: 'gh', label: 'Guest house · Room', sort: (b) => b.property + ' ' + b.room, render: (b) => [h('p', 'font-medium whitespace-nowrap', b.property), h('p', 'text-xs ' + (b.room === 'Not assigned' ? 'text-amber-700' : 'text-zuna-500'), b.status === 'Confirmed' ? 'Room ' + b.room : '—')]},
     {k: 'stay', label: 'Stay', td: 'whitespace-nowrap', sort: (b) => b.check_in + b.check_out, render: (b) => [h('p', 'font-medium', fD(b.check_in) + ' → ' + fD(b.check_out)), h('p', 'text-xs text-zuna-500', b.nights + (b.nights === '1' ? ' night' : ' nights') + (b.check_in <= TODAY && b.check_out > TODAY ? ' · in house' : ''))]},
     {k: 'occ', label: 'Occupancy', sort: (b) => b.occupancy, render: (b) => [h('p', null, b.occupancy || '—'), h('p', 'text-xs text-zuna-500', b.gender && b.gender !== 'Not stated' ? b.gender : '')]},
@@ -738,7 +743,7 @@ const renderBookings = (D, c) => {
     const qq = BF.q.trim().toLowerCase();
     const list = c.bookings.filter((b) => (!BF.gh || b.property === BF.gh) && (BF.when === 'all' || (BF.when === 'upcoming' ? b.check_out > TODAY : b.check_out <= TODAY))
       && (!qq || [b.guest, b.room, b.concur_tr, b.grade, b.base, b.note].join(' ').toLowerCase().includes(qq)));
-    info.textContent = c.bookings.length + ' bookings in total' + (c.bookings.some((b) => b.manual) ? ' · ' + c.bookings.filter((b) => b.manual).length + ' added or edited by Zuna' : '');
+    info.textContent = c.bookings.length + ' bookings in total' + [['portal', ' booked by ' + c.name + ' users in the portal'], ['zuna', ' added or edited by Zuna']].map(([k, l]) => { const n = c.bookings.filter((b) => b.source === k).length; return n ? ' · ' + n + l : ''; }).join('');
     if (!table) { table = dataTable({cols, rows: list, st: BF.st, noun: 'bookings', empty: c.bookings.length ? 'No bookings match these filters.' : 'No bookings yet.'}); D.appendChild(table); } else { BF.st.page = 1; table.redraw(list); } };
   q.oninput = () => { BF.q = q.value; draw(); }; gsel.onchange = () => { BF.gh = gsel.value; draw(); }; wsel.onchange = () => { BF.when = wsel.value; BF.st.sort = {k: 'stay', dir: BF.when === 'past' ? -1 : 1}; draw(); };
   draw();
@@ -840,10 +845,10 @@ const ROLE = {client: 'Viewer', client_admin: 'Client admin'}, UF = {};
 /* ---------- hotel transaction reports: upload -> preview -> import; history with undo ---------- */
 const TXS = {};   // per client: the file being checked, its preview and the upload history
 const rupee = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', {maximumFractionDigits: 0});
-const fDT = (s) => new Date(s).toLocaleString('en-IN', {day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit'});
+const fDT = (s) => new Date(s).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit'});
 const renderTx = (D, c) => {
   const st = TXS[c.id] = TXS[c.id] || {};
-  D.appendChild(h('p', 'text-sm text-zuna-500 mb-3', 'Upload the hotel transaction report as received (.xlsx or .csv). Bookings are matched by Invoice No: new ones are added, changed ones are updated, nothing is duplicated and nothing is removed. Every upload and its original file are kept. ' + c.name + ' admins see them under Hotel bookings.'));
+  D.appendChild(h('p', 'text-sm text-zuna-500 mb-3', 'Upload the hotel transaction report as received (.xlsx or .csv). Bookings are matched by Invoice No: new ones are added, changed ones are updated, nothing is duplicated and nothing is removed. Every upload is kept, with the original file for uploads made from this screen. ' + c.name + ' admins see them under Hotel bookings.'));
   // live sync with the booking system's API (called through Zuna's fixed-IP relay)
   const ls = h('div', 'card p-5 mb-4'); D.appendChild(ls);
   const syncSettings = (y) => { const f = h('form', 'space-y-4'); f.noValidate = true;
@@ -861,7 +866,7 @@ const renderTx = (D, c) => {
     g.append(field('Signing secret · ' + (sg.has_secret ? 'Saved' : 'Not saved yet'), sec), field('Relay key · ' + (y.has_key ? 'Saved' : 'Not saved yet'), key), field('Client ID', jcl), field('Corporate ID', jco),
       field('Issuer', iss), field('Audience', aud), field('Booking system address', api0), field('Relay address', relay), field('Bookings to check', months));
     const err = h('p', 'text-sm text-rose-600 hidden'); err.setAttribute('role', 'alert');
-    const row = h('div', 'flex flex-wrap items-center justify-end gap-2 pt-2'); const save = ib('button', 'btn btn-primary', 'Save', 'check'); save.type = 'submit'; row.appendChild(save);
+    const row = h('div', 'mfoot flex flex-wrap items-center justify-end gap-2'); const save = ib('button', 'btn btn-primary', 'Save', 'check'); save.type = 'submit'; row.appendChild(save);
     f.append(h('p', 'text-xs text-zuna-500', 'Bookings start flowing in as soon as the signing secret, client ID, corporate ID and relay key are saved, then update automatically every 15 minutes. The portal makes a fresh token for every call, so nothing expires. The secret and key are stored securely and never shown again.'), g, amt, skip, err, row);
     f.onsubmit = async (e) => { e.preventDefault(); err.classList.add('hidden');
       try { const r = await api('sync/save', {client_id: c.id, jwt_secret: sec.value.trim(), jwt_client: jcl.value.trim(), jwt_corporate: jco.value.trim(), jwt_iss: iss.value.trim(), jwt_aud: aud.value.trim(), relay_key: key.value.trim(), api_url: api0.value.trim(), relay_url: relay.value.trim(), months: +months.value, skip_free_cxl: skip.input.checked, fee: fee.value, fee_gst: feeG.value});
@@ -908,7 +913,7 @@ const renderTx = (D, c) => {
   const tile = (n, l, cls) => { const t = h('div', 'rounded-xl px-3 py-2.5 ring-1 ' + (cls || 'bg-white ring-zuna-100')); t.append(h('p', 'text-xl font-bold tabular-nums leading-tight', String(n)), h('p', 'text-[11px] font-semibold text-zuna-500', l)); return t; };
   const flag = (n, l, tone) => n ? h('span', 'zchip ' + tone, n + ' ' + l) : null;
   const showPreview = () => { const p = st.preview, f = st.file; out.replaceChildren(); if (!p) return;
-    const hd = h('div', 'flex flex-wrap items-baseline gap-x-3 gap-y-1'); hd.append(h('p', 'font-bold', f.name), h('p', 'text-xs text-zuna-500', p.rows + ' bookings · booked ' + (p.booked_from === p.booked_to ? fD(p.booked_from) : fD(p.booked_from) + ' – ' + fD(p.booked_to)) + ' · net ' + rupee(p.net))); out.appendChild(hd);
+    const hd = h('div', 'flex flex-wrap items-baseline gap-x-3 gap-y-1'); hd.append(h('p', 'font-bold', f.name), h('p', 'text-xs text-zuna-500', p.rows + ' bookings · booked ' + (p.booked_from === p.booked_to ? fD(p.booked_from) : fD(p.booked_from) + ' – ' + fD(p.booked_to)) + ' · net ' + rupee(p.net) + (p.cancelled ? ' (confirmed only)' : ''))); out.appendChild(hd);
     // already uploaded? say so plainly, and from which earlier file
     if (p.already) { const fresh = p.added + p.changed, allOld = !fresh, box = h('div', 'flex gap-3 rounded-xl p-3.5 ring-1 ' + (allOld ? 'bg-amber-50 ring-amber-200' : 'bg-zuna-50 ring-zuna-100'));
       const ic = h('span', 'grid place-items-center w-8 h-8 rounded-lg shrink-0 ' + (allOld ? 'bg-amber-100 text-amber-700' : 'bg-white text-zuna-600 ring-1 ring-zuna-100')); ic.appendChild(icon(allOld ? 'triangle-alert' : 'file-spreadsheet', 'w-4 h-4')); box.appendChild(ic);
@@ -921,10 +926,10 @@ const renderTx = (D, c) => {
       box.appendChild(m); out.appendChild(box); }
     const tiles = h('div', 'grid grid-cols-2 sm:grid-cols-4 gap-2');
     tiles.append(tile(p.added, 'New bookings', 'bg-mint-50 ring-mint-200'), tile(p.changed, 'Updated', p.changed ? 'bg-amber-50 ring-amber-200' : ''), tile(p.unchanged, 'Already up to date'), tile(p.dup_same + p.dup_diff, 'Repeated in the file')); out.appendChild(tiles);
-    const flags = h('div', 'flex flex-wrap gap-2'); [flag(p.over_policy, 'above policy cap', 'zchip-warn'), flag(p.cancelled, 'cancelled', 'zchip-muted'), flag(p.no_emp, 'without Emp Code', 'zchip-muted'), flag(p.problem_count, p.problem_count === 1 ? 'problem' : 'problems', 'zchip-bad')].filter(Boolean).forEach((x) => flags.appendChild(x));
+    const flags = h('div', 'flex flex-wrap gap-2'); [flag(p.skipped, (p.skipped === 1 ? 'row' : 'rows') + ' skipped (not imported)', 'zchip-bad'), flag(p.over_policy, 'above policy cap', 'zchip-warn'), flag(p.cancelled, 'cancelled', 'zchip-muted'), flag(p.no_emp, 'without Emp Code', 'zchip-muted'), flag(p.problem_count, p.problem_count === 1 ? 'problem' : 'problems', 'zchip-bad')].filter(Boolean).forEach((x) => flags.appendChild(x));
     if (flags.childElementCount) out.appendChild(flags);
     if (p.changes.length) { const box = h('div', 'rounded-xl ring-1 ring-amber-200 bg-amber-50/50 p-3 space-y-2'); box.appendChild(h('p', 'text-xs font-bold text-amber-800', 'What changes' + (p.changed > p.changes.length ? ' (first ' + p.changes.length + ' of ' + p.changed + ')' : '')));
-      p.changes.forEach((ch) => { const r = h('div', 'text-xs'); r.appendChild(h('p', 'font-semibold', ch.code + ' · ' + ch.guest)); ch.fields.forEach((x) => r.appendChild(h('p', 'text-zuna-600 pl-3', x.col + ': ' + (x.from === '' ? '(blank)' : x.from) + ' → ' + (x.to === '' ? '(blank)' : x.to)))); box.appendChild(r); }); out.appendChild(box); }
+      p.changes.forEach((ch) => { const r = h('div', 'text-xs'); r.appendChild(h('p', 'font-semibold', String(ch.code).replace(/^BC:/, 'booking code ') + ' · ' + ch.guest)); ch.fields.forEach((x) => r.appendChild(h('p', 'text-zuna-600 pl-3', x.col + ': ' + (x.from === '' ? '(blank)' : x.from) + ' → ' + (x.to === '' ? '(blank)' : x.to)))); box.appendChild(r); }); out.appendChild(box); }
     if (p.problems.length) { const box = h('div', 'rounded-xl ring-1 ring-rose-200 bg-rose-50/60 p-3 space-y-1'); box.appendChild(h('p', 'text-xs font-bold text-rose-700', 'Check these rows' + (p.problem_count > p.problems.length ? ' (first ' + p.problems.length + ' of ' + p.problem_count + ')' : '')));
       p.problems.forEach((x) => box.appendChild(h('p', 'text-xs text-rose-800', 'Row ' + x.line + (x.code ? ' · ' + x.code : '') + ': ' + x.issue))); out.appendChild(box); }
     // possible duplicates: same guest name and stay dates under a different invoice
@@ -955,7 +960,7 @@ const renderTx = (D, c) => {
   fi.onchange = () => pick(fi.files[0]); dropZone(dz, (fs) => pick(fs[0])); showPreview();
   // history
   const hh = h('div', 'flex items-baseline gap-2 mb-1'); const htl = h('p', 'text-sm font-bold', 'Upload history'); const hcount = h('span', 'text-xs text-zuna-500'); hh.append(htl, hcount); right.appendChild(hh);
-  right.appendChild(h('p', 'text-xs text-zuna-500 mb-3', 'Every upload and its original file are kept. The latest upload can be undone.'));
+  right.appendChild(h('p', 'text-xs text-zuna-500 mb-3', 'Every upload is kept, with the original file for uploads made from this screen (live sync has none). The latest upload can be undone.'));
   const list = h('div', 'space-y-2'); right.appendChild(list);
   // download the original file of an upload
   const original = async (u) => { try { const r = await api('tx/file', {client_id: c.id, id: u.id}); const bin = atob(r.data), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
@@ -1058,7 +1063,7 @@ const renderUsers = (D, c) => {
     {k: 'user', label: 'User', sort: (u) => (u.name || '').toLowerCase(), render: (u) => { const row = h('div', 'flex items-center gap-3'); row.appendChild(h('span', 'grid place-items-center w-8 h-8 rounded-full text-[11px] font-bold shrink-0 ' + (u.role === 'client_admin' ? 'bg-zuna-900 text-mint-400' : 'bg-zuna-50 text-zuna-600 ring-1 ring-zuna-100'), (u.name || u.email).split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase()));
       const tx = h('div', 'min-w-0'); const n1 = h('p', 'font-semibold'); n1.textContent = u.name; if (u.email === ME.email) n1.appendChild(h('span', 'ml-1.5 text-[11px] font-semibold text-zuna-500', '(you)')); tx.append(n1, h('p', 'text-xs text-zuna-500', u.email)); row.appendChild(tx); return row; }},
     {k: 'role', label: 'Role', sort: (u) => u.role, render: (u) => h('span', 'rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap ' + (u.role === 'client_admin' ? 'bg-zuna-900 text-white' : 'bg-zuna-50 text-zuna-600 ring-1 ring-zuna-100'), ROLE[u.role] || 'Viewer')},
-    {k: 'status', label: 'Status', sort: (u) => (u.active ? '0' : '1') + (u.last_login || ''), render: (u) => [h('span', 'rounded-full px-2 py-0.5 text-[11px] font-bold ' + (u.active ? 'bg-mint-50 text-mint-700 ring-1 ring-mint-200' : 'bg-zuna-50 text-zuna-500 ring-1 ring-zuna-100'), u.active ? 'Active' : 'Disabled'), h('p', 'text-[11px] text-zuna-500 mt-1 whitespace-nowrap', 'Last login: ' + (u.last_login ? new Date(u.last_login).toLocaleString('en-IN', {day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'}) : 'never'))]},
+    {k: 'status', label: 'Status', sort: (u) => (u.active ? '0' : '1') + (u.last_login || ''), render: (u) => [h('span', 'rounded-full px-2 py-0.5 text-[11px] font-bold ' + (u.active ? 'bg-mint-50 text-mint-700 ring-1 ring-mint-200' : 'bg-zuna-50 text-zuna-500 ring-1 ring-zuna-100'), u.active ? 'Active' : 'Disabled'), h('p', 'text-[11px] text-zuna-500 mt-1 whitespace-nowrap', 'Last login: ' + (u.last_login ? new Date(u.last_login).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'}) : 'never'))]},
     {k: 'tx', label: 'Hotel bookings', sort: (u) => (u.role === 'client_admin' ? '0' : u.tx ? '1' : '2'), render: (u) => {
       if (u.role === 'client_admin') { const s = h('span', 'inline-flex items-center gap-1.5 text-xs font-semibold text-zuna-500 whitespace-nowrap'); s.appendChild(icon('shield-check', 'w-3.5 h-3.5 text-mint-600')); s.appendChild(document.createTextNode('Always (admin)')); return s; }
       const sw = h('button', 'group inline-flex items-center gap-2 text-xs font-semibold whitespace-nowrap'); sw.type = 'button'; sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', u.tx ? 'true' : 'false'); sw.setAttribute('aria-label', 'Hotel bookings access for ' + u.name);

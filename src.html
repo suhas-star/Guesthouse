@@ -128,11 +128,11 @@ if(document.readyState!=='loading')setTimeout(hide,150);else document.addEventLi
             <ul id="arrivals" class="divide-y divide-zuna-50"></ul>
           </div>
           <div class="card">
-            <div class="card-h"><div><h2 class="card-t">Stays by grade</h2><p class="card-s">Confirmed stays, full period</p></div></div>
+            <div class="card-h"><div><h2 class="card-t">Stays by grade</h2><p class="card-s" id="gradeSub">Confirmed stays</p></div></div>
             <div id="byGrade" class="p-5 space-y-3"></div>
           </div>
           <div class="card">
-            <div class="card-h"><div><h2 class="card-t">Stays by base location</h2><p class="card-s">Where guests travel from</p></div></div>
+            <div class="card-h"><div><h2 class="card-t">Stays by base location</h2><p class="card-s" id="baseSub">Where guests travel from</p></div></div>
             <div id="byBase" class="p-5 space-y-3"></div>
           </div>
         </div>
@@ -426,7 +426,9 @@ const int = (v) => Math.round(v).toLocaleString('en-IN');
 
 /* ---------- charts ---------- */
 const charts = {};
-const killChart = (k) => { if (charts[k]) { try { charts[k].destroy(); } catch (e) {} delete charts[k]; } };
+const killChart = (k) => { if (charts[k]) { if (charts[k]._ro) charts[k]._ro.disconnect(); try { charts[k].destroy(); } catch (e) {} delete charts[k]; } };
+// ApexCharts measures its box: drawing into a hidden view gives "width NaN" errors, so wait until the box has a width
+const apexShow = (c, el) => { if (el.offsetWidth) { c.render(); return c; } const ro = new ResizeObserver(() => { if (el.offsetWidth && el.isConnected) { ro.disconnect(); c._ro = null; c.render(); } }); ro.observe(el); c._ro = ro; return c; };
 const hasApex = () => typeof window.ApexCharts === 'function';
 const DK = () => document.documentElement.classList.contains('dark');
 // charts load in the background; until then show a placeholder, and only say "unavailable" if loading really failed
@@ -436,7 +438,7 @@ const sparkline = (el, data, color) => {
   if (!hasApex()) return;
   const c = new ApexCharts(el, {chart: {type: 'area', height: 38, sparkline: {enabled: true}, animations: {enabled: true, speed: 600}}, series: [{data}], stroke: {curve: 'smooth', width: 2}, colors: [color],
     fill: {type: 'gradient', gradient: {shadeIntensity: 1, opacityFrom: .35, opacityTo: 0, stops: [0, 100]}}, tooltip: {enabled: false}});
-  c.render(); return c;
+  return apexShow(c, el);
 };
 
 /* ---------- OVERVIEW ---------- */
@@ -504,14 +506,16 @@ const renderOverview = () => {
   up.slice(0, 6).forEach((g) => L.appendChild(guestItem(g, stateOf(g) === 'In house' ? badge('In house') : null)));
   if (up.length > 6) { const m = h('li', 'px-5 py-3 text-sm font-semibold text-mint-700 hover:bg-zuna-50 cursor-pointer flex items-center gap-1', 'View all ' + up.length); m.appendChild(icon('arrow-right', 'w-4 h-4')); m.onclick = () => { state.bfilter = 'Upcoming'; go('bookings'); }; L.appendChild(m); }
 
-  barList($('#byGrade'), conf, (b) => b.grade);
-  barList($('#byBase'), conf, (b) => b.base);
+  // same date range as the rest of the overview: confirmed stays with at least one night in it
+  const cR = inR.filter((x) => x.status === 'Confirmed'); $('#gradeSub').textContent = 'Confirmed stays · ' + rangeLabel(); $('#baseSub').textContent = 'Where guests travel from · ' + rangeLabel();
+  barList($('#byGrade'), cR, (b) => b.grade);
+  barList($('#byBase'), cR, (b) => b.base);
 };
 const barList = (el, rows, key) => {
   el.replaceChildren();
   const m = new Map(); rows.forEach((r) => { const k = key(r) || 'Not stated'; m.set(k, (m.get(k) || 0) + 1); });
   const items = [...m.entries()].sort((a, b) => b[1] - a[1]);
-  if (!items.length) { el.appendChild(h('p', 'text-sm text-zuna-400', 'No stays yet.')); return; }
+  if (!items.length) { el.appendChild(h('p', 'text-sm text-zuna-400', 'No confirmed stays in this period.')); return; }
   const max = items[0][1];
   items.forEach(([k, v]) => {
     const r = h('div', 'flex items-center gap-3');
@@ -543,7 +547,7 @@ const drawMain = (rn) => {
     tooltip: {shared: true, intersect: false, custom: ({dataPointIndex: i}) => { const n = rn[i]; return '<div style="padding:10px 12px;font-size:12px;min-width:170px"><b>' + fDay(n.night) + '</b><div style="display:flex;justify-content:space-between;margin-top:6px;color:#5d5887">Occupied<b>' + n.booked + ' / ' + n.total + '</b></div><div style="display:flex;justify-content:space-between;color:#5d5887">Occupancy<b>' + pct(n.occ) + '</b></div>' + (n.guests.length ? '<div style="margin-top:6px;color:#12005A">' + n.guests.map((g) => cleanName(g.guest).replace(/</g, '&lt;')).join('<br>') + '</div>' : '') + (n.declined.length ? '<div style="margin-top:4px;color:#d97706">Declined: ' + n.declined.length + '</div>' : '') + '</div>'; }},
     annotations: {xaxis: rn.some((x) => x.night === today) ? [{x: today, borderColor: INDIGO, strokeDashArray: 3, label: {text: 'Today', borderColor: INDIGO, style: {background: INDIGO, color: '#fff', fontSize: '11px'}}}] : []}
   });
-  charts.main.render();
+  apexShow(charts.main, el);
 };
 const drawDonut = (sold, vac) => {
   const el = $('#chartDonut'); killChart('donut'); el.replaceChildren();
@@ -557,7 +561,7 @@ const drawDonut = (sold, vac) => {
       total: {show: true, label: 'Occupancy', color: (DK() ? '#b3aadf' : '#5d5888'), fontSize: '12px', formatter: () => (sold + vac ? pct(sold / (sold + vac)) : '0.0%')}}}}},
     tooltip: {y: {formatter: (v) => v + ' room-nights'}}
   });
-  charts.donut.render();
+  apexShow(charts.donut, el);
 };
 
 /* ---------- RACK ---------- */
@@ -846,7 +850,7 @@ const userForm = () => { const f = h('div', 'p-5 space-y-4'); const fld = (l, el
   const n = h('input', cls); n.placeholder = 'Full name'; n.autocomplete = 'off'; const e = h('input', cls); e.type = 'email'; e.placeholder = 'name@company.com'; e.autocomplete = 'off';
   const rl = h('select', cls); [['client', 'Viewer · can view the dashboard'], ['client_admin', 'Client admin · can also manage users']].forEach(([v, t]) => { const o = h('option', null, t); o.value = v; rl.appendChild(o); });
   f.append(fld('Name', n), fld('Email (login)', e), fld('Role', rl)); const go2 = h('button', 'btn-primary w-full justify-center !py-2.5 !text-sm'); go2.appendChild(icon('user-plus', 'w-4 h-4')); go2.appendChild(document.createTextNode('Create user')); const out = h('div');
-  go2.onclick = async () => { go2.disabled = true; try { const r = await mApi('user', {name: n.value, email: e.value, role: rl.value}); if (!r.created) throw new Error('That email already has an account.'); out.replaceChildren(pwCard(e.value.trim().toLowerCase(), r.password)); go2.remove(); ZUI.celebrate('User created', e.value.trim().toLowerCase()); reloadUsers(); } catch (er) { toast(er.message); go2.disabled = false; } };
+  go2.onclick = async () => { go2.disabled = true; try { const r = await mApi('user', {name: n.value, email: e.value, role: rl.value}); if (!r.created) throw new Error('That email already has an account.'); out.replaceChildren(pwCard(e.value.trim().toLowerCase(), r.password)); go2.remove(); ZUI.celebrate('User created', e.value.trim().toLowerCase()); reloadUsers(); } catch (er) { toast(er.message, true); go2.disabled = false; } };
   f.append(go2, out); setTimeout(() => n.focus(), 80); return f; };
 const renderUsersView = () => {
   const box = $('#usersView'); box.replaceChildren(); const us = (DATA.users || []).slice().sort((a, b) => (a.name || '').localeCompare(b.name || ''));
@@ -861,32 +865,32 @@ const renderUsersView = () => {
     const c1 = h('td', 'px-4 py-3'); const row = h('div', 'flex items-center gap-3'); row.appendChild(h('span', 'grid place-items-center w-8 h-8 rounded-full text-[11px] font-bold shrink-0 ' + (u.role === 'client_admin' ? 'bg-zuna-900 text-mint-400' : 'bg-zuna-50 text-zuna-600 ring-1 ring-zuna-100'), (u.name || u.email).split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase()));
     const tx = h('div', 'min-w-0'); const n1 = h('p', 'font-semibold', u.name); if (me) n1.appendChild(h('span', 'ml-1.5 text-[11px] font-semibold text-zuna-500', '(you)')); tx.append(n1, h('p', 'text-xs text-zuna-500', u.email)); row.appendChild(tx); c1.appendChild(row); tr.appendChild(c1);
     const c2 = h('td', 'px-4 py-3'); c2.appendChild(h('span', 'rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap ' + (u.role === 'client_admin' ? 'bg-zuna-900 text-white' : 'bg-zuna-50 text-zuna-600 ring-1 ring-zuna-100'), ROLE_NAME[u.role] || 'Viewer')); tr.appendChild(c2);
-    const c4 = h('td', 'px-4 py-3'); c4.appendChild(h('span', 'rounded-full px-2 py-0.5 text-[11px] font-bold ' + (u.active ? 'bg-mint-50 text-mint-700 ring-1 ring-mint-200' : 'bg-zuna-50 text-zuna-500 ring-1 ring-zuna-100'), u.active ? 'Active' : 'Disabled')); c4.appendChild(h('p', 'text-[11px] text-zuna-500 mt-1 whitespace-nowrap', 'Last login: ' + (u.last_login ? new Date(u.last_login).toLocaleString('en-IN', {day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'}) : 'never'))); tr.appendChild(c4);
+    const c4 = h('td', 'px-4 py-3'); c4.appendChild(h('span', 'rounded-full px-2 py-0.5 text-[11px] font-bold ' + (u.active ? 'bg-mint-50 text-mint-700 ring-1 ring-mint-200' : 'bg-zuna-50 text-zuna-500 ring-1 ring-zuna-100'), u.active ? 'Active' : 'Disabled')); c4.appendChild(h('p', 'text-[11px] text-zuna-500 mt-1 whitespace-nowrap', 'Last login: ' + (u.last_login ? new Date(u.last_login).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'}) : 'never'))); tr.appendChild(c4);
     const cx = h('td', 'px-4 py-3');   // hotel bookings: always for client admins; a switch for viewers
     if (u.role === 'client_admin') { const s = h('span', 'inline-flex items-center gap-1.5 text-xs font-semibold text-zuna-500 whitespace-nowrap'); s.append(icon('shield-check', 'w-3.5 h-3.5 text-mint-600'), document.createTextNode('Always (admin)')); cx.appendChild(s); }
     else { const sw = h('button', 'inline-flex items-center gap-2 text-xs font-semibold whitespace-nowrap'); sw.type = 'button'; sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', u.tx ? 'true' : 'false'); sw.setAttribute('aria-label', 'Hotel bookings access for ' + u.name);
       const trk = h('span', 'relative inline-block w-9 h-5 rounded-full transition-colors ' + (u.tx ? 'bg-mint-500' : 'bg-zuna-200')); trk.appendChild(h('span', 'absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ' + (u.tx ? 'translate-x-4' : '')));
       sw.append(trk, h('span', u.tx ? 'text-mint-700' : 'text-zuna-500', u.tx ? 'Allowed' : 'Off'));
-      sw.onclick = async () => { sw.disabled = true; try { await mApi('user/access', {email: u.email, tx: !u.tx}); toast((u.tx ? 'Hotel bookings turned off for ' : 'Hotel bookings turned on for ') + u.name); reloadUsers(); } catch (er) { toast(er.message); sw.disabled = false; } };
+      sw.onclick = async () => { sw.disabled = true; try { await mApi('user/access', {email: u.email, tx: !u.tx}); toast((u.tx ? 'Hotel bookings turned off for ' : 'Hotel bookings turned on for ') + u.name); reloadUsers(); } catch (er) { toast(er.message, true); sw.disabled = false; } };
       cx.appendChild(sw); }
     tr.appendChild(cx);
     const cb = h('td', 'px-4 py-3');   // Book a room + Trips: a switch for every user
     { const sw = h('button', 'inline-flex items-center gap-2 text-xs font-semibold whitespace-nowrap'); sw.type = 'button'; sw.setAttribute('role', 'switch'); sw.setAttribute('aria-checked', u.book ? 'true' : 'false'); sw.setAttribute('aria-label', 'Book rooms for ' + u.name);
       const trk = h('span', 'relative inline-block w-9 h-5 rounded-full transition-colors ' + (u.book ? 'bg-mint-500' : 'bg-zuna-200')); trk.appendChild(h('span', 'absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ' + (u.book ? 'translate-x-4' : '')));
       sw.append(trk, h('span', u.book ? 'text-mint-700' : 'text-zuna-500', u.book ? 'Allowed' : 'Off'));
-      sw.onclick = async () => { sw.disabled = true; try { await mApi('user/access', {email: u.email, book: !u.book}); toast((u.book ? 'Booking turned off for ' : 'Booking turned on for ') + u.name + (me ? ' · reloading' : '')); if (me) setTimeout(() => location.reload(), 700); else reloadUsers(); } catch (er) { toast(er.message); sw.disabled = false; } };
+      sw.onclick = async () => { sw.disabled = true; try { await mApi('user/access', {email: u.email, book: !u.book}); toast((u.book ? 'Booking turned off for ' : 'Booking turned on for ') + u.name + (me ? ' · reloading' : '')); if (me) setTimeout(() => location.reload(), 700); else reloadUsers(); } catch (er) { toast(er.message, true); sw.disabled = false; } };
       cb.appendChild(sw); }
     tr.appendChild(cb);
     const c5 = h('td', 'px-4 py-3'); const g = h('div', 'grid grid-cols-[84px_112px_84px] gap-1.5 justify-end ml-auto w-max'); c5.appendChild(g);
     const rs = ab('Reset', 'key-round'); rs.title = 'Reset password'; rs.setAttribute('aria-label', 'Reset password for ' + u.name); rs.onclick = async () => { if (!(await ZUI.confirm({title: 'Reset password?', message: ['A new password is created for ' + u.name + ' (' + u.email + ').', 'The old password stops working and they are signed out.'], ok: 'Reset password', tone: 'warn'}))) return;
-      try { const r = await mApi('user/reset', {email: u.email}); const w = h('div', 'p-5'); w.appendChild(pwCard(u.email, r.password)); openDrawer('New password', u.name, w); } catch (er) { toast(er.message); } };
+      try { const r = await mApi('user/reset', {email: u.email}); const w = h('div', 'p-5'); w.appendChild(pwCard(u.email, r.password)); openDrawer('New password', u.name, w); } catch (er) { toast(er.message, true); } };
     g.appendChild(rs);
     if (me) g.append(h('span'), h('span'));
     else { const to = u.role === 'client_admin' ? 'client' : 'client_admin';
       const rb = ab(to === 'client_admin' ? 'Make admin' : 'Make viewer', to === 'client_admin' ? 'shield-check' : 'eye'); rb.title = to === 'client_admin' ? 'Make client admin' : 'Make viewer'; rb.setAttribute('aria-label', rb.title + ': ' + u.name); rb.onclick = async () => { if (!(await ZUI.confirm(to === 'client_admin' ? {title: 'Make ' + u.name + ' a client admin?', message: 'They can add users, reset passwords and disable users.', ok: 'Make client admin'} : {title: 'Change ' + u.name + ' to Viewer?', message: 'They keep access to the dashboard but can no longer manage users.', ok: 'Make viewer'}))) return;
-        try { await mApi('user', {email: u.email, name: u.name, active: !!u.active, role: to}); toast('Role updated'); reloadUsers(); } catch (er) { toast(er.message); } };
+        try { await mApi('user', {email: u.email, name: u.name, active: !!u.active, role: to}); toast('Role updated'); reloadUsers(); } catch (er) { toast(er.message, true); } };
       const tg = ab(u.active ? 'Disable' : 'Enable', u.active ? 'ban' : 'circle-check', u.active ? 'text-rose-600' : 'text-mint-700'); tg.title = (u.active ? 'Disable ' : 'Enable ') + u.name; tg.setAttribute('aria-label', tg.title); tg.onclick = async () => { if (u.active && !(await ZUI.confirm({title: 'Disable ' + u.name + '?', message: 'They are signed out and can no longer log in. You can enable them again at any time.', ok: 'Disable user', tone: 'danger', hold: true, icon: 'M4.9 4.9l14.2 14.2M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z'}))) return;
-        try { await mApi('user', {email: u.email, name: u.name, active: !u.active}); toast(u.active ? 'User disabled' : 'User enabled'); reloadUsers(); } catch (er) { toast(er.message); } };
+        try { await mApi('user', {email: u.email, name: u.name, active: !u.active}); toast(u.active ? 'User disabled' : 'User enabled'); reloadUsers(); } catch (er) { toast(er.message, true); } };
       g.append(rb, tg); }
     tr.appendChild(c5); body.appendChild(tr); });
   if (!us.length) { const tr = h('tr'); const td = h('td', 'px-5 py-10 text-center text-zuna-500', 'No users yet.'); td.colSpan = 6; tr.appendChild(td); body.appendChild(tr); }
@@ -963,8 +967,8 @@ const hxDrawer = (r) => {
   if (has('Booked Date')) chips.appendChild(h('span', 'ml-auto text-[11px] text-zuna-200', 'Booked ' + dt('Booked Date'))); top.appendChild(chips); w.appendChild(top);
   // money
   const tiles = h('div', 'grid grid-cols-2 gap-2'); const tile = (l, v, sub, warn) => { const t = h('div', 'rounded-xl ring-1 px-3 py-2.5 ' + (warn ? 'bg-amber-50 ring-amber-200' : 'bg-white ring-zuna-100')); t.append(h('p', 'text-[11px] font-semibold text-zuna-500', l), h('p', 'text-lg font-bold tabular-nums leading-tight ' + (warn ? 'text-amber-800' : ''), v)); if (sub) t.appendChild(h('p', 'text-[11px] ' + (warn ? 'text-amber-700 font-semibold' : 'text-zuna-400'), sub)); return t; };
-  tiles.append(tile('Tariff / night', money(r['Tariff Per Day'] || 0), num(r['Eligibility Criteria']) ? (hxOver(r) ? 'Above cap of ' : 'Within cap of ') + inr(r['Eligibility Criteria']) : 'No cap on file', hxOver(r)),
-    tile('Net amount', money(r['Net Amount Charged'] || 0), 'incl. GST ' + money(r['GST Charges'] || 0)));
+  tiles.append(tile('Tariff / night', inr(r['Tariff Per Day'] || 0), num(r['Eligibility Criteria']) ? (hxOver(r) ? 'Above cap of ' : 'Within cap of ') + inr(r['Eligibility Criteria']) : 'No cap on file', hxOver(r)),
+    tile('Net amount', inr(r['Net Amount Charged'] || 0), 'incl. GST ' + inr(r['GST Charges'] || 0) + ' · exact amounts under Billing'));   // whole rupees, as in the table
   w.appendChild(tiles);
   // hotel vouchers, fetched fresh from the booking system on each click (its links expire, so they are never stored)
   if (HX.live && /^HB\d{2}\/\d+$/.test(String(r['Invoice No'] || ''))) { const vb = h('div', 'grid grid-cols-2 gap-2');
@@ -975,7 +979,7 @@ const hxDrawer = (r) => {
           const j = await x.json().catch(() => ({})); if (!x.ok) throw new Error(j.error || 'Could not get the voucher.');
           const u = pick(j); if (!u) throw new Error(none);
           if (win) win.location.replace(u); else location.assign(u); }
-        catch (e) { if (win) win.close(); toast(e.message === 'Failed to fetch' ? 'Network error. Check your connection and try again.' : e.message); }
+        catch (e) { if (win) win.close(); toast(e.message === 'Failed to fetch' ? 'Network error. Check your connection and try again.' : e.message, true); }
         finally { b.disabled = false; b.lastChild.textContent = label; } };
       return b; };
     vb.append(vbtn('Zuna confirmation voucher', (j) => j.confirmation, hxCancelled(r) ? 'Cancelled bookings have no confirmation voucher.' : 'The confirmation voucher is not ready yet. Try again later.'),
@@ -989,7 +993,7 @@ const hxDrawer = (r) => {
     ['Company', 'building-2', ['Entity Name', 'Remarks']]];
   const LBL = {'Employee Email ID': 'Email', 'Contact Number': 'Phone', 'Net Amount Charged': 'Net amount', 'Cancellation Charges Total': 'Cancellation charges', 'Transaction Fee GST Charged': 'Fee GST', 'Tariff Payment Mode': 'Payment', 'WBS/ID or Cost Code': 'WBS / cost code', 'Travel Req ID': 'TR ID', 'Emp Code': 'Employee code', 'Entity Name': 'Billed entity'};
   // section shortcuts: show what is further down, jump to it, and light up the section being read
-  const jump = h('div', 'sticky -top-5 z-10 -mx-5 px-5 py-2.5 bg-white/95 backdrop-blur border-b border-zuna-100 flex flex-nowrap gap-1.5 overflow-x-auto [scrollbar-width:none]'); jump.setAttribute('aria-label', 'Sections'); w.appendChild(jump);
+  const jump = h('div', 'sticky -top-5 z-10 -mx-5 px-5 py-2.5 bg-white/95 backdrop-blur border-b border-zuna-100 flex flex-wrap sm:flex-nowrap gap-1.5 overflow-x-auto [scrollbar-width:none]'); jump.setAttribute('aria-label', 'Sections'); w.appendChild(jump);
   const secs = [];
   SECT.forEach(([title, ic2, cols]) => { const items = cols.filter(has); if (!items.length) return;
     const sec = h('section', 'rounded-2xl ring-1 ring-zuna-100 bg-white overflow-hidden scroll-mt-16');
@@ -1050,7 +1054,7 @@ const paintHotels = () => {
     const sl = h('p', 'flex items-center gap-1.5 text-xs text-zuna-500 min-w-0'); if (r.Grade) { const gi = gradeTag(r.Grade); gi.classList.add('hx-gr-in', '!px-1.5', '!py-0'); sl.appendChild(gi); } sl.appendChild(h('span', 'truncate', r['Emp Code'] ? 'Emp ' + r['Emp Code'] : 'No employee code'));
     m.appendChild(sl); w.appendChild(m); g.appendChild(w); tr.appendChild(g);
     const gd = h('td', 'px-2.5 py-3 whitespace-nowrap'); gd.dataset.c = 'grade'; gd.appendChild(r.Grade ? gradeTag(r.Grade) : h('span', 'text-zuna-300', '—')); tr.appendChild(gd);
-    const ho = h('td', 'px-2.5 py-3'); const hw = h('div', 'max-w-[170px] xl:max-w-[180px] 2xl:max-w-[280px]'); hw.appendChild(h('p', 'font-medium truncate', r['Property Name'] || '—')); hw.lastChild.title = r['Property Name'] || ''; hw.appendChild(h('p', 'text-xs text-zuna-500 truncate', [r.City, r['Property Category']].filter(Boolean).join(' · '))); ho.appendChild(hw); tr.appendChild(ho);
+    const ho = h('td', 'px-2.5 py-3 w-full max-w-0 min-w-[150px]'); const hw = h('div', 'min-w-0');   /* the hotel column takes the free width */ hw.appendChild(h('p', 'font-medium truncate', r['Property Name'] || '—')); hw.lastChild.title = r['Property Name'] || ''; hw.appendChild(h('p', 'text-xs text-zuna-500 truncate', [r.City, r['Property Category']].filter(Boolean).join(' · '))); ho.appendChild(hw); tr.appendChild(ho);
     tr.appendChild(h('td', 'hidden 2xl:table-cell px-2.5 py-3 whitespace-nowrap tabular-nums', r['Booked Date'] ? fShort(r['Booked Date']) : '—'));
     const sy = h('td', 'px-2.5 py-3 whitespace-nowrap tabular-nums'); sy.appendChild(h('p', 'font-medium', (r['Check-In Date'] ? fShort(r['Check-In Date']) : '?') + ' → ' + (r['Check-Out Date'] ? fShort(r['Check-Out Date']) : '?'))); const n = num(r['Stay Days']);
     const sub = h('p', 'text-xs text-zuna-400', n + (n === 1 ? ' night' : ' nights')); if (r['Booked Date']) sub.appendChild(h('span', '2xl:hidden', ' · booked ' + fShort(r['Booked Date']))); sy.appendChild(sub); tr.appendChild(sy);
@@ -1067,7 +1071,7 @@ const paintHotels = () => {
   const ft = $('#hxFoot'); ft.replaceChildren(); ft.appendChild(h('span', null, rows.length ? 'Showing ' + Math.min(HX.show, rows.length) + ' of ' + rows.length + (rows.length === 1 ? ' booking' : ' bookings') : ''));
   if (rows.length > HX.show) { const more = h('button', 'btn !py-1 !px-3 text-xs', 'Show ' + Math.min(100, rows.length - HX.show) + ' more'); more.type = 'button'; more.onclick = () => { HX.show += 100; paintHotels(); }; ft.appendChild(more); }
   if (HX.more) ft.appendChild(h('span', 'text-amber-700 font-semibold', 'Only the latest 10,000 are shown. Narrow the dates to see older bookings.'));
-  ft.appendChild(h('span', 'ml-auto', HX.updated ? 'Last uploaded ' + new Date(HX.updated).toLocaleString('en-IN', {day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit'}) : ''));
+  ft.appendChild(h('span', 'ml-auto', HX.updated ? 'Last uploaded ' + new Date(HX.updated).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit'}) : ''));
   $('#hxSub').textContent = [HX.booked ? 'Booked ' + hxRangeText(HX.booked) : '', HX.checkout ? 'Check-out ' + hxRangeText(HX.checkout) : ''].filter(Boolean).join(' · ') || 'All uploaded bookings · click a booking for full details';
 };
 // keep the table inside its card: step into a compact layout when space is short (sidebar open, laptop screens)
@@ -1215,9 +1219,9 @@ const bkDraw = () => {
   hd.appendChild(right); if (BK.edit) card.appendChild(hd);
   const body = h('div', 'p-5'); card.appendChild(body);
   body.appendChild(bkStepper());
-  BK.footMid = h('div', 'flex-1 min-w-0 flex justify-center'); const pane = h('div'); body.appendChild(pane); const err = h('p', 'hidden mt-3 rounded-xl bg-rose-50 ring-1 ring-rose-200 px-3 py-2 text-xs font-semibold text-rose-700'); err.setAttribute('role', 'alert'); BK.errEl = err;
+  BK.footMid = h('div', 'flex-1 min-w-0 flex justify-center empty:hidden max-sm:order-first max-sm:basis-full'); const pane = h('div'); body.appendChild(pane); const err = h('p', 'hidden mt-3 rounded-xl bg-rose-50 ring-1 ring-rose-200 px-3 py-2 text-xs font-semibold text-rose-700'); err.setAttribute('role', 'alert'); BK.errEl = err;
   [bkStay, bkGuestStep, bkRoom, bkConfirm][BK.step](pane); body.appendChild(err);
-  const foot = h('div', 'sticky bottom-0 z-20 -mx-5 -mb-5 mt-5 px-5 py-3 flex items-center justify-between gap-3 bg-white/95 backdrop-blur border-t border-zuna-100 rounded-b-2xl shadow-[0_-8px_20px_-14px_rgba(18,0,90,.35)]');
+  const foot = h('div', 'bk-foot sticky bottom-0 z-20 -mx-5 -mb-5 mt-5 px-5 py-3 flex flex-wrap items-center justify-between gap-3 max-sm:gap-y-2 bg-white/95 backdrop-blur border-t border-zuna-100 rounded-b-2xl shadow-[0_-8px_20px_-14px_rgba(18,0,90,.35)]');
   const back = h('button', 'btn'); back.type = 'button'; back.appendChild(document.createTextNode(BK.step === 1 && BK.from === 'timeline' ? '← Back to timeline' : '← Back')); back.style.visibility = BK.step ? 'visible' : 'hidden';
   back.onclick = () => { if (BK.step === 1 && BK.gopen > 0) { BK.gdir = -1; BK.gopen--; bkDraw(); return; } if (BK.step === 2) { BK.gopen = BK_GPARTS.length - 1; BK.gdir = -1; } BK.step = Math.max(0, BK.step - 1); bkDraw(); };
   const next = h('button', 'btn-primary !py-2.5 !px-5'); next.type = 'button';
@@ -1249,12 +1253,12 @@ const bkNext = async (btn) => {
     await refreshStays(); TR.list = null; BK.done = {trip: t, changed: !!BK.edit}; BK.edit = null; bkDraw(); }
   catch (x) { bkFail(x.message); btn.disabled = false; if (/taken|shared|free|room/i.test(x.message)) { BK.rooms = null; } } };
 
-const bkStepper = () => { const ol = h('ol', 'grid grid-cols-4 gap-2 mb-6');
+const bkStepper = () => { const ol = h('ol', 'flex sm:grid sm:grid-cols-4 gap-2 mb-6');   // phones: the current step gets the room for its name, the others show their number
   BK_STEPS.forEach((l, i) => { const skip = BK.from === 'timeline' && (i === 0 || i === 2), done = i < BK.step || (skip && BK.step > 0), now = i === BK.step;
-    const li = h('li', 'min-w-0'); const row = h(done && !skip ? 'button' : 'div', 'flex items-center gap-2 w-full text-left min-w-0');
+    const li = h('li', 'min-w-0 ' + (now ? 'flex-[2_1_0%]' : 'flex-1')); const row = h(done && !skip ? 'button' : 'div', 'flex items-center gap-2 w-full text-left min-w-0');
     const dot = h('span', 'grid place-items-center w-7 h-7 rounded-full text-xs font-bold shrink-0 ' + (done ? 'bg-mint-500 text-zuna-900' : now ? 'bg-zuna-900 text-white ring-4 ring-zuna-100' : 'bg-white text-zuna-400 ring-1 ring-zuna-200'));
     if (done) dot.appendChild(icon('check', 'w-3.5 h-3.5')); else dot.textContent = String(i + 1);
-    row.append(dot, h('span', 'text-xs sm:text-sm font-semibold truncate ' + (done || now ? 'text-zuna-900' : 'text-zuna-400'), l));
+    row.append(dot, h('span', 'text-xs sm:text-sm font-semibold truncate ' + (now ? '' : 'max-sm:sr-only ') + (done || now ? 'text-zuna-900' : 'text-zuna-400'), l));
     if (done && !skip) { row.type = 'button'; row.onclick = () => { BK.step = i; bkDraw(); }; row.setAttribute('aria-label', 'Back to ' + l); }
     if (now) row.setAttribute('aria-current', 'step'); li.appendChild(row);
     const tr = h('div', 'h-1 rounded-full bg-zuna-100 mt-2 overflow-hidden'); tr.appendChild(h('div', 'h-full bg-mint-500 transition-all duration-300 ' + (done ? 'w-full' : now ? 'w-2/5' : 'w-0'))); li.appendChild(tr); ol.appendChild(li); });
@@ -1303,7 +1307,7 @@ const bkCharges = (box, room) => { box.replaceChildren(); if (!(BK.co > BK.ci) |
   bkQuotes().then((costs) => { const q = bkQuoteFor(costs, room); if (!box.isConnected) return; if (q) paint(q); else box.replaceChildren(); }); };
 const bkChargesMini = (box, room) => { if (!(BK.co > BK.ci) || !BK.prop) { box.replaceChildren(); return; }
   const paint = (q) => { if (!box.isConnected) return; box.replaceChildren(); const w = h('div', 'flex items-center gap-x-4 gap-y-0.5 flex-wrap justify-center rounded-xl bg-zuna-50 ring-1 ring-zuna-100 px-3.5 py-1.5 text-xs min-w-0');
-    const it = (k, v) => { const x = h('span', 'text-zuna-500 whitespace-nowrap'); x.appendChild(document.createTextNode(k + ' ')); x.appendChild(h('b', 'text-zuna-900 font-semibold tabular-nums', v)); w.appendChild(x); };
+    const it = (k, v) => { const x = h('span', 'text-zuna-500 whitespace-nowrap max-sm:hidden'); x.appendChild(document.createTextNode(k + ' ')); x.appendChild(h('b', 'text-zuna-900 font-semibold tabular-nums', v)); w.appendChild(x); };
     const lb = h('span', 'inline-flex items-center gap-1.5 font-bold whitespace-nowrap'); lb.appendChild(icon('receipt', 'w-3.5 h-3.5 text-mint-600')); lb.appendChild(document.createTextNode([room ? 'Room ' + room : 'Any room', q.plan].filter(Boolean).join(' · '))); w.appendChild(lb);
     it('Fare', q.fare === 0 && !q.missing ? 'Nil' : inr2(q.fare + q.fare_tax)); it('Service', inr2(q.svc) + ' + GST ' + inr2(q.svc_gst));
     w.appendChild(h('span', 'font-bold text-sm tabular-nums whitespace-nowrap', 'Total ' + inr2(q.total))); if (q.missing) w.appendChild(h('span', 'text-amber-700 font-semibold whitespace-nowrap', 'rate not set for some nights')); box.appendChild(w); };
@@ -1386,7 +1390,7 @@ const bkLabel = (label, el, req) => { const w = h('label', 'block min-w-0'); con
 // guest name: suggestions from saved guests (recent ones on focus, matches after 3 letters); picking one fills the guest's details
 const bkSuggest = (inp, wrap) => {
   inp.setAttribute('role', 'combobox'); inp.setAttribute('aria-autocomplete', 'list'); inp.setAttribute('aria-expanded', 'false'); inp.setAttribute('aria-controls', 'gSug');
-  const pan = h('div', 'hidden absolute left-0 right-0 top-full mt-1.5 z-40 rounded-xl bg-white ring-1 ring-zuna-100 shadow-xl shadow-zuna-900/10 max-h-80 overflow-auto p-1.5'); pan.id = 'gSug'; pan.setAttribute('role', 'listbox'); wrap.appendChild(pan);
+  const pan = h('div', 'hidden absolute left-0 right-0 top-full mt-1.5 z-10 rounded-xl bg-white ring-1 ring-zuna-100 shadow-xl shadow-zuna-900/10 max-h-80 overflow-auto p-1.5'); pan.id = 'gSug'; pan.setAttribute('role', 'listbox'); wrap.appendChild(pan);
   let items = [], act = -1, seq = 0, timer = null, head = '';
   const close = () => { pan.classList.add('hidden'); inp.setAttribute('aria-expanded', 'false'); inp.removeAttribute('aria-activedescendant'); act = -1; };
   const full = (g) => (g.title ? g.title + ' ' : '') + g.name;
@@ -1397,15 +1401,17 @@ const bkSuggest = (inp, wrap) => {
       tx.appendChild(h('p', 'text-xs text-zuna-500 truncate', [g.grade, g.emp_code, g.email || g.phone].filter(Boolean).join(' · ') || (g.base || 'Past stay'))); o.appendChild(tx);
       o.appendChild(h('span', 'text-[10.5px] font-semibold shrink-0 ' + (g.saved ? 'text-mint-700' : 'text-zuna-400'), g.saved ? (g.uses > 1 ? g.uses + ' bookings' : 'Saved') : 'Past stay'));
       o.addEventListener('mousedown', (e) => { e.preventDefault(); choose(g); }); pan.appendChild(o); });
-    pan.classList.remove('hidden'); inp.setAttribute('aria-expanded', 'true'); if (act >= 0) { inp.setAttribute('aria-activedescendant', 'gSug' + act); const el = pan.querySelector('#gSug' + act); if (el) el.scrollIntoView({block: 'nearest'}); } };
+    pan.classList.remove('hidden'); inp.setAttribute('aria-expanded', 'true'); { const f = document.querySelector('.bk-foot'), room = () => f ? f.getBoundingClientRect().top - pan.getBoundingClientRect().top - 8 : 320;   // keep the list above the sticky footer
+      if (room() < 200 && !paint.moved) { paint.moved = 1; inp.scrollIntoView({block: 'start'}); } pan.style.maxHeight = Math.max(96, Math.min(320, room())) + 'px'; } if (act >= 0) { inp.setAttribute('aria-activedescendant', 'gSug' + act); const el = pan.querySelector('#gSug' + act); if (el) el.scrollIntoView({block: 'nearest'}); } };
   const load = async () => { const q = inp.value.trim(), my = ++seq;
     try { const r = await fetch('/api/guests', {method: 'POST', headers: {'content-type': 'application/json'}, credentials: 'same-origin', body: JSON.stringify({client_id: DATA.client && DATA.client.id, q: q.length >= 3 ? q : ''})});
       const j = await r.json(); if (my !== seq || document.activeElement !== inp) return; items = j.guests || []; act = -1; head = q.length >= 3 ? 'Matching guests' : 'Recent guests'; paint(); } catch (e) { /* suggestions are optional */ } };
   const choose = (g) => { const v = BK.v; ['title', 'name', 'gender', 'email', 'phone', 'grade', 'emp_code', 'base'].forEach((k) => { if (g[k]) v[k] = g[k]; }); close();
     BK.gdir = 1; BK.gopen = BK_GPARTS[0].check() ? 0 : 1; bkDraw(); toast('Filled in ' + full(g) + "'s details"); };
-  inp.addEventListener('focus', () => { if (inp.value.trim().length < 3) load(); });
+  // suggestions open on a tap or typing only, never on the step's own autofocus (the list would cover the sticky footer on a phone)
+  inp.addEventListener('click', () => { if (pan.classList.contains('hidden') && inp.value.trim().length < 3) load(); });
   inp.addEventListener('input', () => { clearTimeout(timer); const q = inp.value.trim(); if (q.length > 0 && q.length < 3) { close(); return; } timer = setTimeout(load, 160); });
-  inp.addEventListener('keydown', (e) => { if (pan.classList.contains('hidden') || !items.length) return;
+  inp.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown' && pan.classList.contains('hidden') && inp.value.trim().length < 3) { e.preventDefault(); load(); return; } if (pan.classList.contains('hidden') || !items.length) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); act = (act + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; paint(); }
     else if (e.key === 'Enter' && act >= 0) { e.preventDefault(); choose(items[act]); } else if (e.key === 'Escape') close(); });
   inp.addEventListener('blur', () => setTimeout(close, 120));
@@ -1560,7 +1566,7 @@ const paintTrips = () => {
   if (q) rows = rows.filter((t) => [t.guest, t.code, t.room, t.property, t.emp_code, t.email, t.grade, t.concur_tr].join(' ').toLowerCase().includes(q));
   rows.sort((a, b) => TR.tab === 'upcoming' || TR.tab === 'stay' ? (a.check_in < b.check_in ? -1 : a.check_in > b.check_in ? 1 : a.id - b.id) : (a.check_in > b.check_in ? -1 : a.check_in < b.check_in ? 1 : b.id - a.id));
   const tb = $('#tBody'); tb.replaceChildren();
-  if (!rows.length) { const tr = h('tr'); const td = h('td', 'p-8 text-center text-sm text-zuna-400'); td.colSpan = 6; td.textContent = !L.length ? (USER.book ? 'No trips yet. Book a room and it shows here.' : 'No trips booked in the portal yet.') : q ? 'No trips match "' + TR.q.trim() + '".' : 'Nothing here.'; tr.appendChild(td); tb.appendChild(tr); }
+  if (!rows.length) { const tr = h('tr'); const td = h('td', 'p-8 text-center text-sm text-zuna-400'); td.colSpan = 6; td.textContent = !L.length ? (USER.book ? 'No trips yet. Book a room and it shows here.' : 'No trips booked in the portal yet.') : q ? 'No trips match "' + TR.q.trim() + '".' : ({upcoming: 'No upcoming trips. New bookings show here.', stay: 'No guests are staying right now.', done: 'No completed trips yet.', cancelled: 'No cancelled trips.'})[TR.tab] || 'No trips in this list.'; tr.appendChild(td); tb.appendChild(tr); }
   rows.forEach((t) => { const tr = h('tr', 'hover:bg-zuna-50/60 cursor-pointer transition-colors'); tr.tabIndex = 0; tr.setAttribute('aria-label', 'Trip ' + t.code + ', ' + cleanName(t.guest));
     const c1 = h('td', 'px-5 py-3'); const f1 = h('div', 'flex items-center gap-3 min-w-0'); f1.appendChild(avatar(t.guest)); const n1 = h('div', 'min-w-0'); n1.appendChild(h('p', 'font-semibold truncate', cleanName(t.guest))); n1.appendChild(h('p', 'text-xs text-zuna-500 truncate', [t.grade, t.emp_code].filter(Boolean).join(' · '))); f1.appendChild(n1); c1.appendChild(f1);
     const c2 = h('td', 'px-3 py-3 whitespace-nowrap'); c2.appendChild(h('p', 'font-bold tabular-nums', t.code || '—')); c2.appendChild(h('p', 'text-xs text-zuna-500', 'Booked ' + fShort(String(t.booked_at || '').slice(0, 10) || today)));
@@ -1582,9 +1588,9 @@ const tripDrawer = (t) => {
     const mk = (txt, ic, cls) => { const b = h('button', 'btn justify-center !py-2 ' + (cls || '')); b.type = 'button'; b.appendChild(icon(ic, 'w-4 h-4 shrink-0')); b.appendChild(document.createTextNode(txt)); acts.appendChild(b); return b; };
     if (canAct && USER.book) { mk('Change', 'pencil').onclick = () => { closeDrawer(); BK.edit = t; BK.built = false; go('book'); };
       mk('Cancel', 'calendar-x', 'text-rose-600').onclick = () => cancelPanel(t, box); }
-    mk('Download voucher', 'download').onclick = () => dlVoucher(t);
-    if (USER.book) mk('Resend email', 'send').onclick = async (ev) => { const b = ev.currentTarget; b.disabled = true; try { const ms = await mailWithVoucher(t); toast(ms === 'sent' ? 'Email sent again' : mailTxt(ms)); paintTrips(); } catch (x) { toast(x.message, true); } b.disabled = false; };
-    box.appendChild(acts); }
+    if (t.status !== 'Cancelled') mk('Download voucher', 'download').onclick = () => dlVoucher(t);   // a cancelled stay has no voucher to send
+    if (USER.book && t.status !== 'Cancelled') mk('Resend email', 'send').onclick = async (ev) => { const b = ev.currentTarget; b.disabled = true; try { const ms = await mailWithVoucher(t); toast(ms === 'sent' ? 'Email sent again' : mailTxt(ms)); paintTrips(); } catch (x) { toast(x.message, true); } b.disabled = false; };
+    if (acts.childElementCount) box.appendChild(acts); }
   box.appendChild(kv([['Guest', t.guest], ['Gender', t.gender], ['Grade', t.grade], ['Employee code', t.emp_code], ['Email', t.email], ['Mobile', t.phone], ['Base location', t.base], ['Concur ID', t.concur_tr], ['WBS ID', t.wbs], ['Occupancy', t.occupancy === 'Double' ? 'Double · shares the room' : 'Single'], ['Meal plan', t.plan_label || ''], ...(t.status === 'Cancelled' ? (t.cancel_charge != null ? [['Cancellation charge', (t.cancel_charge > 0 ? inr2(t.cancel_charge) : 'No charge') + (t.cancel_basis ? ' · ' + t.cancel_basis : '')]] : []) : t.cancel_policy ? [['Cancellation policy', t.cancel_policy]] : []), ['Remarks', t.note],
     ...(USER.admin ? [['Email copies', [t.cc && 'CC ' + t.cc, t.bcc && 'BCC ' + t.bcc].filter(Boolean).join(' · ')]] : []), ['Email status', mailTxt(t.mail_status)], ['Booked by', t.booked_by + ' · ' + fLong(String(t.booked_at).slice(0, 10))]]));
   if (USER.admin) {   // cost from the guest house rates: Zuna team only
@@ -1599,13 +1605,13 @@ const tripDrawer = (t) => {
       if (q.missing) cb.appendChild(h('p', 'text-xs font-semibold text-amber-700 pb-1', q.missing + ' night(s) have no rate.')); }).catch(() => { cb.textContent = 'Could not work out the cost.'; }); }
   const hs = h('div', 'space-y-2'); hs.appendChild(h('p', 'text-xs font-bold uppercase tracking-wider text-zuna-500', 'History'));
   const ol = h('ol', 'relative border-l-2 border-zuna-100 ml-1.5 space-y-3'); (t.history || []).slice().reverse().forEach((x) => { const li = h('li', 'pl-4 relative'); li.appendChild(h('span', 'absolute -left-[7px] top-1 w-3 h-3 rounded-full ring-2 ring-white ' + (x.what === 'Cancelled' ? 'bg-rose-500' : x.what === 'Changed' ? 'bg-amber-400' : 'bg-mint-500')));
-    li.appendChild(h('p', 'text-sm font-semibold', x.what + (x.detail ? ' · ' + x.detail : ''))); li.appendChild(h('p', 'text-xs text-zuna-500', x.by + ' · ' + fLong(String(x.at).slice(0, 10)) + ' ' + String(x.at).slice(11, 16) + ' UTC')); ol.appendChild(li); }); hs.appendChild(ol); box.appendChild(hs);
+    li.appendChild(h('p', 'text-sm font-semibold', x.what + (x.detail ? ' · ' + x.detail : ''))); li.appendChild(h('p', 'text-xs text-zuna-500', x.by + ' · ' + new Date(x.at).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit'}) + ' IST')); ol.appendChild(li); }); hs.appendChild(ol); box.appendChild(hs);
   openDrawer(cleanName(t.guest), fFull(t.check_in) + ' → ' + fShort(t.check_out), box);
 };
 const cancelPanel = (t, box) => { if (box.querySelector('[data-cancel]')) return; const p = h('div', 'rounded-xl bg-rose-50 ring-1 ring-rose-200 p-4 space-y-3'); p.dataset.cancel = '1';
-  p.appendChild(h('p', 'text-sm font-semibold text-rose-800', 'Cancel this booking?')); p.appendChild(h('p', 'text-xs text-rose-700', 'The room is released at once' + (t.email ? ' and ' + t.email + ' is told by email.' : '.')));
+  p.appendChild(h('p', 'text-sm font-semibold text-rose-800', 'Cancel this booking?')); const tell = h('p', 'text-xs text-rose-700', 'The room is released at once.'); p.appendChild(tell); let cq0 = null;
   const cq = h('div', 'rounded-lg bg-white ring-1 ring-rose-100 px-3 py-2.5 text-sm'); cq.appendChild(h('div', 'chart-skel h-10 rounded')); p.appendChild(cq); let waive = null;
-  bApi('book/cancel/preview', {id: t.id}).then((q) => { cq.replaceChildren(); const free = !(q.charge > 0);
+  bApi('book/cancel/preview', {id: t.id}).then((q) => { cq.replaceChildren(); const free = !(q.charge > 0); cq0 = q; if (q.mail && t.email) tell.textContent = 'The room is released at once and ' + t.email + ' is told by email.';
     cq.appendChild(h('p', 'font-bold ' + (free ? 'text-mint-700' : 'text-rose-700'), free ? (q.late ? 'Cancellation charge: ₹0' : 'Free cancellation') : 'Cancellation charge: ' + inr2(q.charge)));
     cq.appendChild(h('p', 'text-xs text-zuna-600 mt-0.5', q.basis)); if (q.policy) cq.appendChild(h('p', 'text-[11px] text-zuna-500 mt-1', 'Policy: ' + q.policy.text));
     if (!free && USER.admin) { const l = h('label', 'flex items-center gap-2 mt-2 text-xs font-semibold text-zuna-700'); waive = h('input'); waive.type = 'checkbox'; l.append(waive, document.createTextNode('Waive the charge (Zuna team)')); cq.appendChild(l); } })
@@ -1613,7 +1619,7 @@ const cancelPanel = (t, box) => { if (box.querySelector('[data-cancel]')) return
   const r = h('input', fldCls); r.placeholder = 'Reason (optional), e.g. trip postponed'; r.maxLength = 200; p.appendChild(r);
   const row = h('div', 'grid grid-cols-2 gap-2'); const no = h('button', 'btn justify-center', 'Keep booking'); no.type = 'button'; no.onclick = () => p.remove();
   const yes = h('button', 'btn-primary justify-center !bg-rose-600', 'Cancel booking'); yes.type = 'button';
-  yes.onclick = async () => { if (!(await ZUI.confirm({title: 'Cancel ' + t.code + '?', message: [cleanName(t.guest) + ' · ' + t.property + ' · ' + fShort(t.check_in) + ' – ' + fShort(t.check_out), 'This cannot be undone. Make a new booking if plans change again.'], ok: 'Cancel booking', tone: 'danger', hold: true}))) return;
+  yes.onclick = async () => { if (!(await ZUI.confirm({title: 'Cancel ' + t.code + '?', message: [cleanName(t.guest) + ' · ' + t.property + ' · ' + fShort(t.check_in) + ' – ' + fShort(t.check_out), ...(cq0 ? [cq0.charge > 0 ? (waive && waive.checked ? 'Cancellation charge ' + inr2(cq0.charge) + ' is waived.' : 'Cancellation charge: ' + inr2(cq0.charge) + '.') : 'No cancellation charge.'] : []), 'This cannot be undone. Make a new booking if plans change again.'], ok: 'Cancel booking', cancel: 'Keep booking', tone: 'danger', hold: true}))) return;
     yes.disabled = true; try { const j = await bApi('book/cancel', {id: t.id, reason: r.value, waive: !!(waive && waive.checked)}); Object.assign(t, j.trip); toast('Booking cancelled' + (j.trip.cancel_charge > 0 ? ' · charge ' + inr2(j.trip.cancel_charge) : '') + (j.trip.mail_status === 'sent' ? ' · guest told by email' : '')); await refreshStays(); paintTrips(); tripDrawer(t); } catch (x) { toast(x.message, true); yes.disabled = false; } };
   row.append(no, yes); p.appendChild(row); box.insertBefore(p, box.children[2] || null); r.focus(); };
 
@@ -1628,6 +1634,7 @@ const render = () => {
   $('#viewSub').textContent = state.view === 'book' ? (DATA.client ? DATA.client.name + ' · ' : '') + 'Confirmed instantly · the guest gets the booking by email' : state.view === 'trips' ? (DATA.client ? DATA.client.name + ' · ' : '') + 'Guest house bookings made in the portal' : state.view === 'hotels' ? (DATA.client ? DATA.client.name + ' · ' : '') + 'Hotels and apartments booked through Zuna' : state.view === 'users' ? (DATA.client ? DATA.client.name + ' · ' : '') + (DATA.users || []).length + ' users' : state.view === 'houses' ? props.length + ' guest houses · ' + props.filter((x) => x.status === 'Live').length + ' live' : p.property + ', ' + p.city + ' · ' + (state.view === 'calendar' ? fShort(period.from) + ' – ' + fLong(period.to) : state.view === 'bookings' && coOn() ? coText() : rangeLabel());
   $('#rangeBox').classList.toggle('invisible', !(state.view === 'overview' || state.view === 'rack' || state.view === 'bookings'));
   $('#rangeCustomTxt').textContent = state.range === 'custom' ? fShort(state.cfrom) + ' – ' + fShort(state.cto) : 'Custom';
+  $('#rangeCustomTxt').classList.toggle('max-sm:sr-only', state.range !== 'custom'); $('#rangeCustom').setAttribute('aria-label', state.range === 'custom' ? 'Custom range: ' + $('#rangeCustomTxt').textContent : 'Custom range');   // phones: icon only until a custom range is picked
   $('#propWrap').classList.toggle('invisible', ['houses', 'users', 'hotels', 'book', 'trips'].includes(state.view));
   const coRule = state.view === 'bookings' && coOn();   // check-out dates replace the range here
   $$('#rangeWrap button').forEach((b) => b.toggleAttribute('data-active', !coRule && b.dataset.range === state.range));
@@ -1705,6 +1712,7 @@ hydrateIcons();
   $('#side').addEventListener('mouseover', (e) => { const el = e.target.closest('#side [data-tip], #side .navbtn'); if (!el || !document.documentElement.classList.contains('sb-c') || innerWidth < 1024) { tip.classList.remove('on'); on = null; return; }
     if (el === on) return; on = el; const r = el.getBoundingClientRect(); tip.textContent = label(el).trim(); tip.style.top = (r.top + r.height / 2) + 'px'; tip.style.left = (r.right + 10) + 'px'; tip.classList.add('on'); });
   $('#side').addEventListener('mouseleave', () => { tip.classList.remove('on'); on = null; });
+  $('#side').addEventListener('click', () => setTimeout(() => { if (on) tip.textContent = label(on).trim(); }));   // e.g. the theme button: "Light mode" once dark
   document.addEventListener('scroll', () => tip.classList.remove('on'), true); }
 // phones: details open as a bottom sheet; drag the handle or header down to close
 { const dr = $('#drawer'); let y0 = null, dy = 0, t0 = 0;

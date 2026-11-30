@@ -238,6 +238,12 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
       const noInv = rows[3].slice(); noInv[19] = ''; noInv[0] = 'ONLY-BC';
       x = await A('tx/preview', {client_id: acme, header: H, rows: [twin, twin.map((v, i) => i === 19 ? 'INV-THIRD' : v), noInv]});
       check('within the file: same guest and dates twice is flagged; a row without invoice falls back to booking code and is noted', x.j.preview.same_stay.some((s) => s.where === 'file') && x.j.preview.problems.some((p) => /No Invoice No/.test(p.issue)));
+      { const back = row('TXB', 'Back Dated', '2026-10-19', '2026-10-25', '2026-10-22', 5000), nod = row('TXN', 'No Dates', '2026-10-19', '', '', 5000), bc = noInv.slice(); bc[19] = ''; bc[0] = 'ONLY-BC'; bc[9] = '2026-11-05'; bc[10] = '2026-11-01';
+        const can = row('TXC', 'Cancel Led', '2026-10-19', '2026-10-20', '2026-10-21', 3000, 'Cancelled'), ok = row('TXK', 'Kept Fine', '2026-10-19', '2026-10-20', '2026-10-22', 1000);
+        x = await A('tx/preview', {client_id: acme, header: H, rows: [back, nod, bc, can, ok]}); const q = x.j.preview;
+        check('upload: rows with check-out before check-in or no dates are skipped, not imported', x.status === 200 && q.skipped === 3 && q.rows === 2 && q.added === 2 && q.problems.filter((p) => /row skipped/.test(p.issue)).length === 3);
+        check('upload: problem rows show a readable booking code, never the internal key', q.problems.some((p) => p.code === 'booking code ONLY-BC') && !q.problems.some((p) => /BC:/.test(p.code + p.issue)));
+        check('upload preview: net total leaves out cancelled bookings', q.net === 2360 && q.cancelled === 1); }
       x = await A('tx/uploads', {client_id: acme}); check('upload history keeps the original file of each upload', x.j.uploads[0].has_file === 1 || x.j.uploads[0].has_file === true);
       x = await A('tx/file', {client_id: acme, id: x.j.uploads[0].id}); check('the original file can be downloaded again', x.status === 200 && x.j.name === 'week1.xlsx' && x.j.data === 'UEsDBBQ=');
       // skip chosen duplicates, list stored bookings with duplicate groups, remove and restore
@@ -397,6 +403,8 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
       check('the chosen plan is saved on the booking', x.status === 200 && x.j.trip.plan === 'MAP' && /MAP/.test(x.j.trip.plan_label));
       x = await B(asha, 'book', {property: 'Acme House', check_in: D(310), check_out: D(311), room: dRoom, title: 'Ms.', name: 'Plan Test Two', grade: 'E1', send_mail: false});
       check('no plan chosen: the first priced plan is used', x.status === 200 && x.j.trip.plan === 'EP');
+      { const bk = (await A('state', {})).j.clients.find((c) => c.id === acme).bookings.find((b) => /Plan Test Two/.test(b.guest));
+        check('admin bookings: a stay booked by a client user is labelled as booked in the portal, by whom', bk && bk.source === 'portal' && bk.made_by === 'asha@acme.example'); }
       // cancellation charges: guest house rule, room type rule wins, charge on cancel, Zuna can waive
       check('client admin cannot set a cancellation policy', (await call('/api/admin/cancel', {method: 'POST', body: {gh_id: g0.id, free_hours: 24, charge_type: 'nights', charge_value: 1}, cookie: meera})).status === 403);
       check('cancellation hours are checked', (await A('cancel', {gh_id: g0.id, free_hours: 9999, charge_type: 'nights', charge_value: 1})).status === 400);
@@ -412,6 +420,7 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
       check('booking carries its cancellation deadline', /^Free cancellation until \d+ \w+ \d{4}, 12:00 PM; after that 2 nights are charged\.$/.test(x.j.trip.cancel_policy));
       const tf = x.j.trip; x = await B(asha, 'book/cancel/preview', {id: tf.id});
       check('cancelling well before the deadline is free', x.status === 200 && x.j.late === false && x.j.charge === 0);
+      check('cancel preview says whether the guest can be told by email', x.j.mail === !!env.RESEND_API_KEY);
       x = await B(asha, 'book/cancel', {id: tf.id}); check('free cancellation is saved as no charge', x.j.trip.cancel_charge === 0 && /Free cancellation/.test(x.j.trip.cancel_basis));
       await A('cancel', {gh_id: g0.id, free_hours: 720, charge_type: 'nights', charge_value: 1});   // 30 days: anything booked within a month is already late
       await A('rate', {gh_id: g0.id, from: D(5), to: D(20), fare: 5000});
@@ -465,9 +474,10 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
       let MOCK = [bk(900001, 'Confirmed'), bk(900002, 'Cancelled', {totalCancellationCharges: 0}), bk(900003, 'Cancelled', {totalCancellationCharges: 1200}), bk(900004, 'Cancelled', {totalCancellationCharges: 0}), bk(900005, 'Planned')];
       let partnerDown = false, signedCalls = 0; const seen = [], SECRET = 'test-signing-secret-1234567890';
       const ok = (o, status = 200) => new Response(JSON.stringify({status, headers: {}, body_b64: Buffer.from(JSON.stringify(o)).toString('base64')}), {status: 200, headers: {'content-type': 'application/json'}});
-      const prevFetch = globalThis.fetch;
+      const prevFetch = globalThis.fetch; let relayOff = false;
       globalThis.fetch = async (u, o = {}) => { const s = String(u); if (!s.startsWith('https://relay.test/')) return prevFetch(u, o);
         const p = s.slice('https://relay.test'.length), key = (o.headers || {})['x-relay-key'];
+        if (relayOff) throw new TypeError('fetch failed');
         if (p === '/health') return new Response('{"ok":true}');
         if (key !== RKEY) return new Response('{"error":"Not allowed."}', {status: 401});
         if (p === '/ip') return new Response('{"ip":"174.138.123.123"}');
@@ -497,6 +507,8 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
       const au = DB.raw.prepare("SELECT detail FROM audit WHERE action = 'Changed the live hotel sync settings' ORDER BY id DESC LIMIT 1").get();
       check('live sync: audit log keeps neither token nor key', !!au && !String(au.detail).includes(RKEY) && !String(au.detail).includes('.sig'));
       x = await A('sync/test', {client_id: sco}); check('live sync: connection check passes all steps', x.status === 200 && x.j.steps.length === 3 && x.j.steps.every((s) => s.ok) && x.j.steps[1].detail === '174.138.123.123', JSON.stringify(x.j));
+      relayOff = true; x = await A('sync/test', {client_id: sco}); relayOff = false;
+      check('live sync: an unreachable relay is explained in a plain sentence, not "fetch failed"', x.j.steps.length === 1 && !x.j.steps[0].ok && /^The relay at relay\.test could not be reached\. Check that the droplet is running\.$/.test(x.j.steps[0].detail), JSON.stringify(x.j));
       // one booking already uploaded from a report: its billing figures must survive the sync
       const H2 = ['Invoice No', 'Booking Code', 'Guest Name', 'Booked Date', 'Check-In Date', 'Check-Out Date', 'Status', 'Net Amount Charged', 'Transaction Fee'];
       x = await A('tx/import', {client_id: sco, header: H2, rows: [['HB' + fy + '/900002', 'OLD-1', 'Guest 900002', day(2), day(20), day(22), 'Billed', 15340, 100]], filename: 'report.xlsx'});

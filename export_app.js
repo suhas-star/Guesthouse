@@ -4,7 +4,8 @@
   const ascii = (t) => String(t == null ? '' : t).replace(/[–—]/g, '-').replace(/[·•]/g, '-').replace(/▲/g, '!').replace(/[^\x20-\x7e]/g, '');
   const u8 = (s) => new TextEncoder().encode(s);
   const xmlEsc = (t) => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const stamp = () => REPORT_DATE;
+  const stamp = () => REPORT_DATE;   // the data date ("Updated …" line)
+  const dlDay = () => new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Kolkata'}).format(new Date());   // file names: the download date, IST
   const slug = (t) => String(t).replace(/[^A-Za-z0-9]+/g, '');
 
   // --- tiny ZIP (stored) for xlsx ---
@@ -233,7 +234,7 @@
   };
   const build = (kind, fmt) => {
     const rep = kind === 'nightly' ? nightlyReport() : registerReport();
-    const base = 'LTM_' + slug(rep.p.property) + '_' + (kind === 'nightly' ? 'NightwiseAvailability' : 'BookingRegister') + '_' + stamp();
+    const base = 'LTM_' + slug(rep.p.property) + '_' + (kind === 'nightly' ? 'NightwiseAvailability' : 'BookingRegister') + '_' + dlDay();
     if (fmt === 'pdf') return {filename: base + '.pdf', data: pdf({title: rep.title, subtitle: rep.subtitle, legend: rep.legendPdf, cols: rep.cols, rows: rep.rows.map((r) => ({...r, cells: r.cells.map(String)}))})};
     return {filename: base + '.xlsx', data: xlsx({sheet: kind === 'nightly' ? 'Night-wise availability' : 'Booking register', title: rep.title, subtitle: rep.subtitle,
       legend: rep.legendX, cols: rep.cols.map((c) => ({label: c.label, width: c.x})), rows: rep.rows.map((r) => ({cells: r.cells, style: r.xstyle}))})};

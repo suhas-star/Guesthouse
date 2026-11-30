@@ -8,7 +8,7 @@
   .navbtn[data-active] svg { color: #02C988; }
   .navbtn[data-active]::before { content: ""; position: absolute; left: -12px; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0; background: #02C988; }
   .navbtn[data-active] #navCount { @apply bg-mint-500/20 text-mint-300; }
-  .rangebtn { @apply whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold text-zuna-500 hover:text-zuna-900 transition-all; }
+  .rangebtn { @apply whitespace-nowrap rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-zuna-500 hover:text-zuna-900 transition-all; }
   .rangebtn[data-active], .segbtn[aria-selected="true"] { @apply bg-zuna-900 text-white hover:text-white; box-shadow: 0 6px 14px -6px rgba(18,0,90,.55), inset 0 -2px 0 #02C988; }
   .card { @apply bg-white rounded-2xl ring-1 ring-zuna-100 shadow-[0_1px_2px_rgba(18,0,90,.04),0_1px_3px_rgba(18,0,90,.06)]; }
   .card-h { @apply flex flex-wrap items-center gap-3 px-5 pt-4 pb-3; }
@@ -122,6 +122,8 @@ html.dark { color-scheme: dark; }
 html.dark body { background-color: #0b0630 !important; color: #eeeaff; }
 html.dark .bg-white, html.dark .card, html.dark .btn, html.dark .inp, html.dark .chip, html.dark .iconbtn { background-color: #150c45; }
 html.dark .bg-white\/80, html.dark .bg-white\/90 { background-color: rgba(21,12,69,.86); }
+html.dark .bg-white\/95 { background-color: rgba(21,12,69,.95); }
+html.dark .bk-foot { border-color: #2a2066; }
 html.dark .bg-white\/50 { background-color: rgba(21,12,69,.5); }
 html.dark .bg-zuna-50, html.dark .bg-zuna-50\/70, html.dark .bg-zuna-50\/60, html.dark .bg-zuna-50\/40, html.dark .bg-zuna-100 { background-color: #1c1252; }
 html.dark .hover\:bg-zuna-50:hover, html.dark .hover\:bg-zuna-50\/70:hover, html.dark .hover\:bg-zuna-50\/60:hover, html.dark .hover\:bg-zuna-50\/50:hover, html.dark .hover\:bg-white:hover { background-color: #241866; }
@@ -461,3 +463,12 @@ html.dark .gs-chip { color: #eeeaff; border-color: #2a1f66; } html.dark .gs-chip
 .gs-u .flex.rounded-xl input { padding-left: .9rem !important; }
 .gs-u .flex.rounded-xl .zd-btn { border-right: 1px solid #e2def2 !important; padding-right: .6rem !important; margin: .35rem 0; padding-top: .1rem !important; padding-bottom: .2rem !important; }
 html.dark .gs-u .flex.rounded-xl .zd-btn { border-right-color: #2a1f66 !important; }
+/* single-line tab strips that scroll sideways on narrow screens (admin tabs, drawer sections) */
+.tabstrip { display: flex; flex-wrap: nowrap; overflow-x: auto; max-width: 100%; min-width: 0; scrollbar-width: none; overscroll-behavior-x: contain; }
+.tabstrip::-webkit-scrollbar { display: none; }
+.tabstrip > * { flex: none; white-space: nowrap; }
+/* admin modal: the Save row stays in view at the bottom while the form scrolls (#mBody has p-6) */
+#mBody .mfoot { position: sticky; bottom: -1.5rem; z-index: 5; margin: 0 -1.5rem -1.5rem; padding: .75rem 1.5rem; background: #fff; border-top: 1px solid #ece9f7; }
+html.dark #mBody .mfoot { background: #150c45; border-top-color: #2a2066; }
+/* a screen-reader label in a scrolling table must not sit at its far-right static position (it widened the page on phones) */
+th .sr-only, td .sr-only { left: 0; top: 0; }

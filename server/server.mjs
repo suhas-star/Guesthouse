@@ -58,8 +58,12 @@ const server = http.createServer(async (req, res) => {
     res.end('Server error');
   }
 });
-// document-expiry reminders: checked every 6 hours; each document is e-mailed at most once a day
-const reminders = () => worker.scheduled && worker.scheduled({}, env, {waitUntil: (p) => p.catch((e) => console.error('reminders', e))});
-setTimeout(reminders, 60000); setInterval(reminders, 6 * 3600 * 1000).unref();
+// the same two crons as the live Worker (wrangler.toml): live hotel sync every 15 minutes, and the nightly job at 02:30 UTC
+// (document-expiry reminders, backup, audit clean-up). Nothing runs at start-up.
+const cron = (expr) => worker.scheduled && worker.scheduled({cron: expr, scheduledTime: Date.now()}, env, {waitUntil: (p) => p.catch((e) => console.error('cron ' + expr, e))});
+const every15 = () => { const now = Date.now(), next = Math.ceil((now + 1) / 900e3) * 900e3; setTimeout(() => { cron('*/15 * * * *'); every15(); }, next - now).unref(); };
+const nightly = () => { const d = new Date(), t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 2, 30), next = t > Date.now() ? t : t + 864e5;
+  setTimeout(() => { cron('30 2 * * *'); nightly(); }, next - Date.now()).unref(); };
+every15(); nightly();
 server.listen(+(E.PORT || 8080), E.HOST || '0.0.0.0', () => console.log('Guest house portal listening on', (E.HOST || '0.0.0.0') + ':' + (E.PORT || 8080)));
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => server.close(() => process.exit(0)));

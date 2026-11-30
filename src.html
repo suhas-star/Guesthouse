@@ -966,16 +966,20 @@ const hxDrawer = (r) => {
   tiles.append(tile('Tariff / night', money(r['Tariff Per Day'] || 0), num(r['Eligibility Criteria']) ? (hxOver(r) ? 'Above cap of ' : 'Within cap of ') + inr(r['Eligibility Criteria']) : 'No cap on file', hxOver(r)),
     tile('Net amount', money(r['Net Amount Charged'] || 0), 'incl. GST ' + money(r['GST Charges'] || 0)));
   w.appendChild(tiles);
-  // hotel voucher, fetched fresh from the booking system (its links expire, so they are never stored)
-  if (HX.live && /^HB\d{2}\/\d+$/.test(String(r['Invoice No'] || ''))) { const vb = h('div', 'flex flex-wrap items-center gap-2');
-    const get = h('button', 'btn'); get.type = 'button'; get.append(icon('file-text', 'w-4 h-4'), document.createTextNode('Hotel voucher')); vb.appendChild(get);
-    get.onclick = async () => { get.disabled = true; get.lastChild.textContent = 'Getting voucher…';
-      try { const x = await ZUI.busy(fetch('/api/tx/voucher', {method: 'POST', headers: {'content-type': 'application/json'}, credentials: 'same-origin', body: JSON.stringify({client_id: DATA.client ? DATA.client.id : null, code: r['Invoice No']})}));
-        const j = await x.json().catch(() => ({})); if (!x.ok) throw new Error(j.error || 'Could not get the voucher.');
-        const links = [[j.confirmation, 'Confirmation voucher']].concat((j.reconfirmations || []).map((u, i, a) => [u, 'Reconfirmation' + (a.length > 1 ? ' ' + (i + 1) : '')])).filter((l) => l[0]);
-        if (!links.length) throw new Error(hxCancelled(r) ? 'Cancelled bookings have no voucher.' : 'The voucher is not ready yet. Try again later.');
-        vb.replaceChildren(...links.map(([u, l]) => { const a = h('a', 'btn btn-primary'); a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.append(icon('external-link', 'w-4 h-4'), document.createTextNode(l)); return a; })); }
-      catch (e) { get.disabled = false; get.lastChild.textContent = 'Hotel voucher'; toast(e.message === 'Failed to fetch' ? 'Network error. Check your connection and try again.' : e.message); } };
+  // hotel vouchers, fetched fresh from the booking system on each click (its links expire, so they are never stored)
+  if (HX.live && /^HB\d{2}\/\d+$/.test(String(r['Invoice No'] || ''))) { const vb = h('div', 'grid grid-cols-2 gap-2');
+    const vbtn = (label, pick, none) => { const b = h('button', 'btn justify-center'); b.type = 'button'; b.append(icon('file-text', 'w-4 h-4'), document.createTextNode(label));
+      b.onclick = async () => { const win = window.open('', '_blank'); if (win) { win.opener = null; win.document.title = label; win.document.body.textContent = 'Opening ' + label.toLowerCase() + '…'; }
+        b.disabled = true; b.lastChild.textContent = 'Opening…';
+        try { const x = await ZUI.busy(fetch('/api/tx/voucher', {method: 'POST', headers: {'content-type': 'application/json'}, credentials: 'same-origin', body: JSON.stringify({client_id: DATA.client ? DATA.client.id : null, code: r['Invoice No']})}));
+          const j = await x.json().catch(() => ({})); if (!x.ok) throw new Error(j.error || 'Could not get the voucher.');
+          const u = pick(j); if (!u) throw new Error(none);
+          if (win) win.location.replace(u); else location.assign(u); }
+        catch (e) { if (win) win.close(); toast(e.message === 'Failed to fetch' ? 'Network error. Check your connection and try again.' : e.message); }
+        finally { b.disabled = false; b.lastChild.textContent = label; } };
+      return b; };
+    vb.append(vbtn('Zuna confirmation voucher', (j) => j.confirmation, hxCancelled(r) ? 'Cancelled bookings have no confirmation voucher.' : 'The confirmation voucher is not ready yet. Try again later.'),
+      vbtn('Reconfirmation voucher', (j) => (j.reconfirmations || []).slice(-1)[0], 'The hotel has not reconfirmed this booking yet. Try again later.'));
     w.appendChild(vb); }
   // sections
   const SECT = [['Guest', 'user-round', ['Grade', 'Emp Code', 'Designation', 'Employee Email ID', 'Contact Number', 'Base Location']],

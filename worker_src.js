@@ -414,14 +414,14 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS guests (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, gkey TEXT NOT NULL, title TEXT, name TEXT, gender TEXT, email TEXT, phone TEXT, grade TEXT, emp_code TEXT, base TEXT, uses INTEGER DEFAULT 0, last_used TEXT, UNIQUE (client_id, gkey))",
   // hotel bookings removed by the Zuna team (kept so they can be restored)
   // live sync settings per client: partner API address, relay, secrets (never sent back to the browser) and the last run
-  "CREATE TABLE IF NOT EXISTS tx_sync (client_id INTEGER PRIMARY KEY, api_url TEXT, relay_url TEXT, relay_key TEXT, token TEXT, months INTEGER DEFAULT 2, skip_free_cxl INTEGER DEFAULT 1, enabled INTEGER DEFAULT 0, fee REAL, fee_gst REAL, hotel_gst REAL, gst_slab INTEGER, jwt_secret TEXT, jwt_iss TEXT, jwt_aud TEXT, jwt_client TEXT, jwt_corporate TEXT, last_run TEXT, last_ok TEXT, last_error TEXT, last_result TEXT)",
+  "CREATE TABLE IF NOT EXISTS tx_sync (client_id INTEGER PRIMARY KEY, api_url TEXT, relay_url TEXT, relay_key TEXT, token TEXT, months INTEGER DEFAULT 2, skip_free_cxl INTEGER DEFAULT 1, enabled INTEGER DEFAULT 0, fee REAL, fee_gst REAL, hotel_gst REAL, gst_slab INTEGER, jwt_secret TEXT, jwt_iss TEXT, jwt_aud TEXT, jwt_client TEXT, jwt_corporate TEXT, last_voucher TEXT, last_run TEXT, last_ok TEXT, last_error TEXT, last_result TEXT)",
   "CREATE TABLE IF NOT EXISTS tx_removed (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, code TEXT NOT NULL, row TEXT NOT NULL, upload_id INTEGER, by_email TEXT, at TEXT, restored TEXT)",
 ];
 let schemaReady = false;
 async function ensureSchema(env) {
   if (schemaReady) return;
   for (const q of SCHEMA) await env.DB.prepare(q).run();
-  for (const c of ["users ADD COLUMN role TEXT", "users ADD COLUMN client_id INTEGER", "guesthouses ADD COLUMN state TEXT", "guesthouses ADD COLUMN country TEXT", "room_types ADD COLUMN bed_type TEXT", "clients ADD COLUMN legal_name TEXT", "users ADD COLUMN tx_access INTEGER", "tx_uploads ADD COLUMN hash TEXT", "tx_uploads ADD COLUMN file_id INTEGER", "transactions ADD COLUMN held INTEGER", "users ADD COLUMN book_access INTEGER", "clients ADD COLUMN mail_cc TEXT", "clients ADD COLUMN mail_bcc TEXT", "trips ADD COLUMN wbs TEXT", "clients ADD COLUMN elig TEXT", "clients ADD COLUMN svc_fee REAL", "guesthouses ADD COLUMN checkin_time TEXT", "guesthouses ADD COLUMN checkout_time TEXT", "guesthouses ADD COLUMN team_emails TEXT", "gh_rates ADD COLUMN plan TEXT", "gh_rates ADD COLUMN fare_double REAL", "gh_rates ADD COLUMN extra_bed REAL", "trips ADD COLUMN plan TEXT", "trips ADD COLUMN cancel_charge REAL", "trips ADD COLUMN cancel_basis TEXT", "tx_sync ADD COLUMN fee REAL", "tx_sync ADD COLUMN fee_gst REAL", "tx_sync ADD COLUMN hotel_gst REAL", "tx_sync ADD COLUMN gst_slab INTEGER", "tx_sync ADD COLUMN jwt_secret TEXT", "tx_sync ADD COLUMN jwt_iss TEXT", "tx_sync ADD COLUMN jwt_aud TEXT", "tx_sync ADD COLUMN jwt_client TEXT", "tx_sync ADD COLUMN jwt_corporate TEXT"]) { try { await env.DB.prepare("ALTER TABLE " + c).run(); } catch (e) { /* exists */ } }
+  for (const c of ["users ADD COLUMN role TEXT", "users ADD COLUMN client_id INTEGER", "guesthouses ADD COLUMN state TEXT", "guesthouses ADD COLUMN country TEXT", "room_types ADD COLUMN bed_type TEXT", "clients ADD COLUMN legal_name TEXT", "users ADD COLUMN tx_access INTEGER", "tx_uploads ADD COLUMN hash TEXT", "tx_uploads ADD COLUMN file_id INTEGER", "transactions ADD COLUMN held INTEGER", "users ADD COLUMN book_access INTEGER", "clients ADD COLUMN mail_cc TEXT", "clients ADD COLUMN mail_bcc TEXT", "trips ADD COLUMN wbs TEXT", "clients ADD COLUMN elig TEXT", "clients ADD COLUMN svc_fee REAL", "guesthouses ADD COLUMN checkin_time TEXT", "guesthouses ADD COLUMN checkout_time TEXT", "guesthouses ADD COLUMN team_emails TEXT", "gh_rates ADD COLUMN plan TEXT", "gh_rates ADD COLUMN fare_double REAL", "gh_rates ADD COLUMN extra_bed REAL", "trips ADD COLUMN plan TEXT", "trips ADD COLUMN cancel_charge REAL", "trips ADD COLUMN cancel_basis TEXT", "tx_sync ADD COLUMN fee REAL", "tx_sync ADD COLUMN fee_gst REAL", "tx_sync ADD COLUMN hotel_gst REAL", "tx_sync ADD COLUMN gst_slab INTEGER", "tx_sync ADD COLUMN jwt_secret TEXT", "tx_sync ADD COLUMN jwt_iss TEXT", "tx_sync ADD COLUMN jwt_aud TEXT", "tx_sync ADD COLUMN jwt_client TEXT", "tx_sync ADD COLUMN jwt_corporate TEXT", "tx_sync ADD COLUMN last_voucher TEXT"]) { try { await env.DB.prepare("ALTER TABLE " + c).run(); } catch (e) { /* exists */ } }
   schemaReady = true;
 }
 const DEFAULT_GRADES = "M1,M2,M3,M4,M5,M6,M7,M8,P1,P2,P3,E1,E2,E3,E4,E5,E6,E7";
@@ -1491,10 +1491,16 @@ async function txVoucher(env, cid, code) {
   const m = /^HB\d{2}\/(\d{1,12})$/.exec(String(code || "").trim()); if (!m) return json({error: "This booking has no partner booking number."}, 400);
   if (!(await env.DB.prepare("SELECT 1 FROM transactions WHERE client_id = ? AND code = ?").bind(cid, String(code).trim()).first())) return json({error: "Booking not found."}, 404);
   const c = await syncCfg(env, cid); if (!syncReady(c)) return json({error: "Vouchers aren't available yet: the live connection is not set up."}, 503);
-  try { const {status, data} = await partnerCall(c, "GET", SYNC_PATH.voucher + m[1]);
+  try { const {status, data, raw} = await partnerCall(c, "GET", SYNC_PATH.voucher + m[1]);
+    // keep the last answer, to see what the booking system sends when a voucher does not show
+    await env.DB.prepare("UPDATE tx_sync SET last_voucher = ? WHERE client_id = ?").bind(JSON.stringify({at: new Date().toISOString(), code, status, body: data || String(raw || "").slice(0, 1500)}).slice(0, 4000), cid).run().catch(() => null);
     if (status === 404) return json({error: "The partner has no voucher for this booking."}, 404);
-    const ok = (u) => typeof u === "string" && /^https:\/\//i.test(u);
-    return json({confirmation: ok(data.confirmationVoucherUrl) ? data.confirmationVoucherUrl : null, reconfirmations: (Array.isArray(data.reconfirmationVoucherUrls) ? data.reconfirmationVoucherUrls : [data.reconfirmationVoucherUrl]).filter(ok)}); }
+    // field names in any letter case, possibly wrapped in data/result; links absolute, protocol-relative or relative to the API
+    const flat = (o) => { const out = {}; const walk = (x) => { if (!x || typeof x !== "object" || Array.isArray(x)) return; for (const k in x) { const v = x[k]; if (v && typeof v === "object" && !Array.isArray(v)) walk(v); else if (!(k.toLowerCase() in out)) out[k.toLowerCase()] = v; } }; walk(o); return out; };
+    const f = flat(data), base = String(c.api_url).replace(/\/+$/, "");
+    const link = (u) => { if (typeof u !== "string" || !(u = u.trim())) return null; if (/^https?:\/\//i.test(u)) return u; if (u.startsWith("//")) return "https:" + u; if (u.startsWith("/")) return base + u; return null; };
+    const recs = (Array.isArray(f.reconfirmationvoucherurls) ? f.reconfirmationvoucherurls : []).concat(f.reconfirmationvoucherurl ? [f.reconfirmationvoucherurl] : []).map(link).filter(Boolean);
+    return json({confirmation: link(f.confirmationvoucherurl), reconfirmations: [...new Set(recs)]}); }
   catch (e) { return json({error: e.message}, 502); }
 }
 

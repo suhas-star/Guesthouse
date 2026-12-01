@@ -1041,7 +1041,8 @@ async function cancelTrip(env, user, cid, b) {
   return json({ok: true, trip: Object.assign(tripOut(Object.assign(saved, {mail_status: mail}), user.admin), {helpdesk: helpdeskOf(gh)})});
 }
 // confirmation / change / cancellation e-mail to the guest, copies to the CC and BCC addresses
-async function tripMail(env, client, trip, gh, kind, pdf) {
+// info (optional) gets the addresses and subject actually used, for the automatic email log
+async function tripMail(env, client, trip, gh, kind, pdf, info) {
   const to = emailList(trip.email), cc = emailList(trip.cc).concat(emailList(gh.team_emails)).filter((e, i, a) => !to.includes(e) && a.indexOf(e) === i), bcc = emailList(trip.bcc).filter((e) => !to.includes(e) && !cc.includes(e));
   if (!to.length && !cc.length) return "no email address";
   if (!env.RESEND_API_KEY) return "not sent (email not set up)";
@@ -1050,11 +1051,11 @@ async function tripMail(env, client, trip, gh, kind, pdf) {
     changed: {head: "Your booking has been changed", tag: "CHANGED", bg: "#F5B83D", fg: "#2b1a00", subj: "Booking changed"},
     cancelled: {head: "Your booking has been cancelled", tag: "CANCELLED", bg: "#F06B7A", fg: "#ffffff", subj: "Booking cancelled"}}[kind];
   const roomTxt = trip.room ? (/^room\b/i.test(String(trip.room)) ? String(trip.room) : "Room " + trip.room) : "";
-  const subject = [K.subj, trip.property, roomTxt, fmtD(trip.check_in) + " – " + fmtD(trip.check_out), trip.code || ""].filter(Boolean).join(" · ");
+  const subject = [K.subj, guestOf(trip), trip.property, roomTxt, fmtD(trip.check_in) + " – " + fmtD(trip.check_out), trip.code || ""].filter(Boolean).join(" · ");
   const pol = kind !== "cancelled" ? await cxlPolicy(env, gh, trip).catch(() => null) : null;
   const att = pdf && pdf.content && kind !== "cancelled" ? [{filename: pdf.filename || "Voucher.pdf", content: pdf.content, content_type: "application/pdf"}] : [];
   const live = kind !== "cancelled", L = "font-size:10.5px;letter-spacing:1.2px;font-weight:700;color:#6b6496";
-  const rows = [["Guest", guestOf(trip) + (trip.grade ? " · " + trip.grade : "")], ["Room", trip.room + " · " + (trip.occupancy === "Double" ? "Double occupancy (shared)" : "Single occupancy")], ["Meal plan", planLabel(trip.plan)], kind !== "cancelled" && pol ? ["Cancellation", pol.line] : null,
+  const rows = [["Guest", guestOf(trip) + (trip.grade ? " · " + trip.grade : "")], ["Room", (trip.room || "To be assigned") + " · " + (trip.occupancy === "Double" ? "Double occupancy (shared)" : "Single occupancy")], ["Meal plan", planLabel(trip.plan)], kind !== "cancelled" && pol ? ["Cancellation", pol.line] : null,
     kind === "cancelled" && trip.cancel_charge != null ? ["Cancellation charge", (+trip.cancel_charge ? "₹" + (+trip.cancel_charge).toLocaleString("en-IN") : "No charge") + (trip.cancel_basis ? " · " + trip.cancel_basis : "")] : null,
     ["Employee code", trip.emp_code || ""], ["Remarks", trip.note || ""], kind === "cancelled" ? ["Reason", trip.cancel_reason || ""] : null].filter((r) => r && r[1]);
   const c0 = helpdeskOf(gh)[0];
@@ -1119,6 +1120,7 @@ async function tripMail(env, client, trip, gh, kind, pdf) {
     + "\nCheck-out: " + dow(trip.check_out) + (gh.checkout_time ? ", by " + time12(gh.checkout_time) : "") + "\nNights: " + nights + "\n" + rows.map(([k, v]) => k + ": " + v).join("\n")
     + (live && c0 ? "\n\nGuest house helpdesk: " + [c0.name, c0.phone, c0.email].filter(Boolean).join(" · ") : "") + "\nZuna support: +91 91009 90530 · hotel@zuna.ai\n\nZuna Travel Solutions";
   const main = to.length ? to : cc.slice(0, 1), copies = to.length ? cc : cc.slice(1);
+  if (info) Object.assign(info, {to: main.join(", "), cc: copies.join(", "), subject});
   try { const r = await fetch("https://api.resend.com/emails", {method: "POST", headers: {authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json"},
       body: JSON.stringify(Object.assign({from: env.MAIL_FROM || "Zuna Hotel Desk <noreply@zuna.ai>", to: main, subject, html, text}, copies.length ? {cc: copies} : {}, bcc.length ? {bcc} : {}, att.length ? {attachments: att} : {}))});
     return r.ok ? "sent" : "failed"; } catch (e) { return "failed"; }

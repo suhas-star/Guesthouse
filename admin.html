@@ -47,6 +47,8 @@ html.dark .sw{background:#3a2c8a}html.dark #acctMenu{background:#150c45;color:#e
           </div>
           <a role="menuitem" href="/" class="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium hover:bg-zuna-50"><svg class="w-4 h-4 text-zuna-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Open dashboard</a>
           <button type="button" role="menuitemcheckbox" id="themeItem" aria-checked="false" class="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium hover:bg-zuna-50"><svg class="w-4 h-4 text-zuna-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><span class="flex-1 text-left">Dark mode</span><span class="sw-mini"></span></button>
+          <button type="button" role="menuitem" data-pwa-notify class="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium hover:bg-zuna-50"><svg class="w-4 h-4 text-zuna-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>Notifications</button>
+          <button type="button" role="menuitem" data-pwa-install class="hidden w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium hover:bg-zuna-50"><svg class="w-4 h-4 text-zuna-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>Install app</button>
           <a role="menuitem" href="/logout" class="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-rose-600 hover:bg-rose-50"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>Log out</a>
         </div>
       </div>
@@ -102,7 +104,8 @@ if (CLIENT_MODE) { tab = 'users'; document.title = 'Users & access · Zuna Stays
   $('#meAv').textContent = nm.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
   const btn = $('#acct'), menu = $('#acctMenu'), set = (o) => { menu.classList.toggle('hidden', !o); btn.setAttribute('aria-expanded', o ? 'true' : 'false'); };
   btn.onclick = (e) => { e.stopPropagation(); set(menu.classList.contains('hidden')); };
-  document.addEventListener('click', (e) => { if (!menu.contains(e.target)) set(false); });
+  document.addEventListener('click', (e) => { if (!menu.contains(e.target) || e.target.closest('[data-pwa-install],[data-pwa-notify]')) set(false); });
+  window.ZPWA_USER = ME.email;
   const ti = $('#themeItem'), tsync = () => ti.setAttribute('aria-checked', ZUI.theme.get() === 'dark' ? 'true' : 'false');
   ti.onclick = (e) => { e.stopPropagation(); ZUI.theme.set(ZUI.theme.get() === 'dark' ? 'light' : 'dark'); tsync(); }; tsync(); document.addEventListener('keydown', (e) => { if (e.key === 'Escape') set(false); }); }
 const toast = (m, bad) => ZUI.toast(m, typeof bad === 'object' ? bad : {tone: bad ? 'error' : ''});

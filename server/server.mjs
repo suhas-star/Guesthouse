@@ -10,6 +10,7 @@
 //   RESEND_API_KEY    enables "Forgot password" e-mails (resend.com)
 //   MAIL_FROM         default "Zuna Hotel Desk <noreply@zuna.ai>"
 //   PRIMARY_HOST      e.g. gh.zuna.ai: other *.zuna.ai hosts 301-redirect there
+//   VAPID_PRIVATE_KEY enables push notifications (base64url private key of the app's VAPID key pair)
 //   TRUST_PROXY       "1" (default) uses X-Forwarded-Proto / X-Forwarded-Host
 //   INSECURE_COOKIES  "1" only for local testing over plain http on a non-localhost name
 import http from 'node:http';
@@ -33,6 +34,7 @@ const env = {
   MAIL_FROM: E.MAIL_FROM || undefined,
   PRIMARY_HOST: E.PRIMARY_HOST || '',
   VOUCHER_TOKEN: E.VOUCHER_TOKEN || '',
+  VAPID_PRIVATE_KEY: E.VAPID_PRIVATE_KEY || '',
   BACKUPS: dirKV(E.BACKUP_DIR || path.join(root, 'var', 'backups')),
 };
 const trust = E.TRUST_PROXY !== '0', MAX_BODY = 12 * 1024 * 1024;  // vouchers carry base64 PDFs

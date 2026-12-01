@@ -14,9 +14,11 @@ const salt = crypto.randomBytes(16).toString('hex');
 const hash = crypto.pbkdf2Sync('Smoke-Test-123', Buffer.from(salt, 'hex'), 10000, 32, 'sha256').toString('hex');
 DB.raw.prepare('INSERT INTO users (email, name, salt, hash) VALUES (?, ?, ?, ?)').run('smoke@example.com', 'Smoke Test', salt, hash);
 
-const mails = [];
+const mails = [], pushes = [], push = {status: 201};   // e-mails and web pushes are recorded, never sent
 const realFetch = globalThis.fetch;
-globalThis.fetch = async (u, o) => String(u).startsWith('https://api.resend.com/') ? (mails.push(JSON.parse(o.body)), new Response('{}', {status: 200})) : realFetch(u, o);
+globalThis.fetch = async (u, o = {}) => String(u).startsWith('https://api.resend.com/') ? (mails.push(JSON.parse(o.body)), new Response('{}', {status: 200}))
+  : String(u).startsWith('https://fcm.googleapis.com/') ? (pushes.push({url: String(u), method: o.method, headers: Object.fromEntries(new Headers(o.headers || {})), body: o.body}), new Response('', {status: push.status}))
+  : realFetch(u, o);
 
 const ORIGIN = 'https://gh.example.com';
 let env = {DB};
@@ -30,6 +32,38 @@ const loginHtml = await r.text();
 check('login page served', r.status === 200 && loginHtml.includes('id="f"'));
 check('security headers', !!r.headers.get('content-security-policy') && r.headers.get('x-frame-options') === 'DENY' && !!r.headers.get('strict-transport-security'));
 check('no unfilled build placeholders', !/__[A-Z]+__|\/\*__CSS__\*\//.test(loginHtml));
+
+// installable app: manifest, icons, service worker, offline page, CSP
+{
+  const csp = r.headers.get('content-security-policy');
+  check('CSP allows the manifest and service worker (same origin only)', /(^|; )manifest-src 'self'(;|$)/.test(csp) && /(^|; )worker-src 'self'(;|$)/.test(csp));
+  check('CSP otherwise unchanged', csp.replace(" manifest-src 'self'; worker-src 'self';", '') === "default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'", csp);
+  const head = (h) => h.slice(0, h.indexOf('</head>'));
+  const pwaHead = (h) => /<link rel="manifest" href="\/manifest\.webmanifest">/.test(head(h)) && /<meta name="theme-color" content="#12005A">/.test(head(h)) && /<link rel="apple-touch-icon" href="\/icons\/apple-touch-icon\.png\?v=\w+">/.test(head(h))
+    && /<meta name="apple-mobile-web-app-capable" content="yes">/.test(head(h)) && /<meta name="apple-mobile-web-app-title" content="Zuna GH">/.test(head(h)) && /<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">/.test(head(h));
+  check('sign-in page links the manifest, theme colour and home-screen icon', pwaHead(loginHtml));
+  check('sign-in page registers the service worker', loginHtml.includes("register('/sw.js', {scope: '/'})"));
+  let x = await call('/manifest.webmanifest'), man = null; try { man = JSON.parse(await x.text()); } catch (e) {}
+  check('manifest served as application/manifest+json, without sign-in', x.status === 200 && x.headers.get('content-type') === 'application/manifest+json');
+  check('manifest has the required fields', !!man && man.name === 'Zuna Guest House' && man.short_name === 'Zuna GH' && man.start_url === '/' && man.scope === '/' && man.display === 'standalone'
+    && man.background_color === '#12005A' && man.theme_color === '#12005A' && !!man.description, JSON.stringify(man));
+  const png = (b) => b.length > 24 && b.subarray(1, 4).toString() === 'PNG' ? [b.readUInt32BE(16), b.readUInt32BE(20)] : null;
+  const icon = async (src) => { const y = await call(src); const b = Buffer.from(await y.arrayBuffer()); return {status: y.status, type: y.headers.get('content-type'), cc: y.headers.get('cache-control') || '', size: png(b)}; };
+  const want = [['192x192', 'any'], ['512x512', 'any'], ['512x512', 'maskable']], icons = (man && man.icons) || [];
+  check('manifest icons: 192, 512 and a maskable 512', want.every(([sz, pu]) => icons.some((i) => i.sizes === sz && i.purpose === pu && i.type === 'image/png')));
+  let allOk = icons.length === 3;
+  for (const i of icons) { const g = await icon(i.src); if (!(g.status === 200 && g.type === 'image/png' && g.size && g.size.join('x') === i.sizes && /max-age=31536000/.test(g.cc) && /immutable/.test(g.cc))) { allOk = false; console.log('   icon', i.src, JSON.stringify(g)); } }
+  check('manifest icons reachable: PNGs of the stated size with long cache headers', allOk);
+  { const g = await icon(loginHtml.match(/rel="apple-touch-icon" href="([^"]+)"/)[1]); check('home-screen icon (apple-touch-icon) is a 180x180 PNG', g.status === 200 && g.size && g.size.join() === '180,180'); }
+  check('unknown icon -> 404', (await call('/icons/nope.png')).status === 404);
+  x = await call('/sw.js'); const sw = await x.text();
+  check('service worker served with the right headers', x.status === 200 && /^application\/javascript/.test(x.headers.get('content-type')) && x.headers.get('service-worker-allowed') === '/' && x.headers.get('cache-control') === 'no-cache', JSON.stringify(Object.fromEntries(x.headers)));
+  check('service worker: versioned cache, never touches /api, /files or log out, cleans old caches', !sw.includes('__PWA_VER__') && /const VERSION = '\w{10}'/.test(sw) && sw.includes("p.startsWith('/api/') || p.startsWith('/files/') || p === '/logout'") && sw.includes('caches.delete(k)') && sw.includes('skipWaiting()') && sw.includes('clients.claim()'));
+  check('service worker script compiles', (() => { try { new Function(sw); return true; } catch (e) { return false; } })());
+  check('service worker caches only the offline page, manifest and icons', (() => { const m = sw.match(/const STATIC = \[(.*?)\];/); return !!m && m[1].split(',').every((u) => /OFFLINE|manifest\.webmanifest|\/icons\//.test(u)); })());
+  x = await call('/offline'); const off = await x.text();
+  check('offline page: branded, Retry, same security headers', x.status === 200 && off.includes("You're offline") && off.includes('Retry') && x.headers.get('content-security-policy') === csp && !/__[A-Z]+__/.test(off));
+}
 
 r = await call('/api/login', {method: 'POST', body: {email: 'smoke@example.com', password: 'wrong'}});
 check('wrong password -> 401', r.status === 401);
@@ -49,6 +83,7 @@ const dash = await r.text();
 { const bad = []; for (const m of dash.matchAll(/<script>([\s\S]*?)<\/script>/g)) { try { new Function(m[1]); } catch (e) { bad.push(e.message); } }
   check('dashboard scripts compile', !bad.length, bad.join('; ')); }
 check('dashboard served with data', r.status === 200 && dash.includes('Arjun Mehta') && !dash.includes('__DATA__'));
+check('dashboard links the manifest, registers the service worker, has Install app and Notifications', /<link rel="manifest" href="\/manifest\.webmanifest">/.test(dash) && dash.includes("register('/sw.js'") && /id="installBtn" data-pwa-install/.test(dash) && /id="notifyBtn" data-pwa-notify/.test(dash));
 
 r = await call('/api/forgot', {method: 'POST', body: {email: 'smoke@example.com'}});
 check('forgot without mail key -> 503', r.status === 503);
@@ -122,6 +157,8 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
   mk('boss@zuna.example'); DB.raw.prepare("UPDATE users SET role = 'admin' WHERE email = 'boss@zuna.example'").run();
   const loginAs = async (email) => (await call('/api/login', {method: 'POST', body: {email, password: 'Pass-word-123'}})).headers.get('set-cookie').split(';')[0];
   const admin = await loginAs('boss@zuna.example');
+  { const ap = await (await call('/admin', {cookie: admin})).text();
+    check('admin console links the manifest, registers the service worker, has Install app and Notifications in the user menu', /<link rel="manifest" href="\/manifest\.webmanifest">/.test(ap.slice(0, ap.indexOf('</head>'))) && ap.includes("register('/sw.js'") && /role="menuitem" data-pwa-notify/.test(ap) && /role="menuitem" data-pwa-install class="hidden/.test(ap)); }
   const A = async (p, body) => { const x = await call('/api/admin/' + p, {method: 'POST', body, cookie: admin}); return {status: x.status, j: await x.json()}; };
   let x = await A('client', {name: 'Acme'}); const acme = x.j.id;
   x = await A('client', {name: 'Other Co'}); const other = x.j.id;
@@ -391,6 +428,43 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
       x = await A('automail', {client_id: acme, on: true});
       check('switching automatic emails on records the existing stays without emailing them', x.status === 200 && x.j.baselined >= 2 && mails.length === m0);
       await run(); check('existing stays are not emailed after switching on', mails.length === m0 && (await log()).length === 0);
+      // ---- push notifications: devices, settings, test, pending ----
+      const S = crypto.webcrypto.subtle, kp = await S.generateKey({name: 'ECDSA', namedCurve: 'P-256'}, true, ['sign', 'verify']);
+      const vapidD = (await S.exportKey('jwk', kp.privateKey)).d, vapidPub = Buffer.from(await S.exportKey('raw', kp.publicKey)).toString('base64url');
+      const P = async (ck, p, body) => { const y = await call(p, {method: 'POST', body, cookie: ck}); return {status: y.status, j: await y.json()}; };
+      const dev = (n) => ({endpoint: 'https://fcm.googleapis.com/fcm/send/dev-' + n, expirationTime: null, keys: {p256dh: 'B' + 'Q'.repeat(86), auth: 'abcdefghijklmnopqrstuv'}});
+      const notices = (q, ...a) => DB.raw.prepare('SELECT * FROM notices WHERE ' + q + ' ORDER BY id').all(...a);
+      const pushedTo = (from) => pushes.slice(from).map((p) => p.url);
+      x = await P(admin, '/api/notifications/state', {});
+      check('notifications: a Zuna admin gets the three admin kinds, all on; not ready without the key', x.status === 200 && !x.j.ready && x.j.kinds.map((k) => k.kind).join() === 'mail_issue,sync,new_booking' && x.j.kinds.every((k) => k.on) && x.j.device === false);
+      x = await P(meera, '/api/notifications/state', {}); check('notifications: client users get new bookings and the daily summary', x.j.kinds.map((k) => k.kind).join() === 'new_booking,daily');
+      check('notifications: only real push services are accepted', (await P(admin, '/api/push/subscribe', {subscription: {...dev(0), endpoint: 'https://evil.example/push'}})).status === 400 && (await P(admin, '/api/push/subscribe', {subscription: {...dev(0), keys: {}}})).status === 400);
+      check('notifications: cross-origin and signed-out requests refused', (await call('/api/push/subscribe', {method: 'POST', body: {subscription: dev(0)}, cookie: admin, headers: {origin: 'https://evil.example'}})).status === 403
+        && (await call('/api/push/subscribe', {method: 'POST', body: {subscription: dev(0)}})).status === 403 && (await call('/api/notifications/pending')).status === 403);
+      x = await P(admin, '/api/push/subscribe', {subscription: dev(1)}); check('notifications: subscribe this device', x.status === 200 && x.j.device === true);
+      check('notifications: subscribe again is not a second device', (await P(admin, '/api/push/subscribe', {subscription: dev(1)})).status === 200 && DB.raw.prepare('SELECT COUNT(*) AS n FROM push_subs WHERE user_email = ?').get('boss@zuna.example').n === 1);
+      await P(meera, '/api/push/subscribe', {subscription: dev(2)}); await P(meera, '/api/push/subscribe', {subscription: dev(3)});
+      x = await P(meera, '/api/push/unsubscribe', {endpoint: dev(3).endpoint});
+      check('notifications: unsubscribe removes only that device', x.status === 200 && !DB.raw.prepare('SELECT 1 FROM push_subs WHERE endpoint = ?').get(dev(3).endpoint) && !!DB.raw.prepare('SELECT 1 FROM push_subs WHERE endpoint = ?').get(dev(2).endpoint));
+      x = await P(meera, '/api/notifications/prefs', {kinds: {daily: false, mail_issue: false, bogus: true}});
+      check('notifications: settings saved, only kinds the user can have', x.status === 200 && x.j.kinds.find((k) => k.kind === 'daily').on === false && DB.raw.prepare('SELECT notify FROM users WHERE email = ?').get('meera@acme.example').notify === '{"daily":false}');
+      x = await P(meera, '/api/notifications/prefs', {kinds: {daily: true}}); check('notifications: switched back on', x.j.kinds.every((k) => k.on));
+      let p0 = pushes.length; x = await P(admin, '/api/notifications/test', {});
+      check('notifications: nothing is sent without VAPID_PRIVATE_KEY', x.status === 503 && pushes.length === p0);
+      env.VAPID_PRIVATE_KEY = vapidD; env.VAPID_PUBLIC_KEY = vapidPub;
+      x = await P(admin, '/api/notifications/test', {admin: true}); const tp = pushes.slice(p0);
+      check('notifications: test sends one empty push to the device', x.status === 200 && x.j.sent === 1 && tp.length === 1 && tp[0].url === dev(1).endpoint && tp[0].method === 'POST' && !tp[0].body, JSON.stringify(x.j));
+      { const m = /^vapid t=([\w-]+)\.([\w-]+)\.([\w-]+), k=([\w-]+)$/.exec(tp[0] && tp[0].headers.authorization || ''), cl = m && JSON.parse(Buffer.from(m[2], 'base64url'));
+        const sig = m && await S.verify({name: 'ECDSA', hash: 'SHA-256'}, kp.publicKey, Buffer.from(m[3], 'base64url'), Buffer.from(m[1] + '.' + m[2]));
+        check("push: Authorization 'vapid t=…, k=…', ES256-signed for the push service, with TTL and Urgency", !!m && m[4] === vapidPub && sig && cl.aud === 'https://fcm.googleapis.com' && cl.sub === 'mailto:hotel@zuna.ai' && cl.exp > Date.now() / 1000 && cl.exp < Date.now() / 1000 + 86400
+          && +tp[0].headers.ttl > 0 && tp[0].headers.urgency === 'normal', tp[0] && JSON.stringify(tp[0].headers)); }
+      const pend = async (ck, ep) => { const y = await call('/api/notifications/pending' + (ep ? '?endpoint=' + encodeURIComponent(ep) : ''), {cookie: ck}); return {status: y.status, cc: y.headers.get('cache-control'), items: (await y.json()).items}; };
+      x = await pend(admin, dev(1).endpoint);
+      check('pending: returns the new notice and marks it delivered (never cached)', x.status === 200 && x.cc === 'no-store' && x.items.length === 1 && x.items[0].title === 'Notifications are on' && x.items[0].url === '/admin' && !!notices('id = ?', x.items[0].id)[0].delivered_at);
+      check('pending: the same notice is not shown twice', (await pend(admin, dev(1).endpoint)).items.length === 0);
+      check('pending: a user only sees their own notices', (await pend(meera, dev(1).endpoint)).items.length === 0 && (await pend(meera, dev(2).endpoint)).items.length === 0);
+      x = await A('audit', {}); check('notification changes are in the audit log, without device keys', x.j.rows.some((r) => r.action === 'Turned on notifications on a device') && x.j.rows.some((r) => r.action === 'Turned off notifications on a device') && x.j.rows.some((r) => r.action === 'Changed notification settings') && x.j.rows.some((r) => r.action === 'Sent a test notification') && !JSON.stringify(x.j.rows).includes('abcdefghijklmnopqrstuv') && !JSON.stringify(x.j.rows).includes('dev-1'));
+      p0 = pushes.length;
       x = await stay('Vivek Gupta', D(30), D(32), {room: 'A2', email: 'vivek@acme.example', phone: '+91 98450 00001', emp_code: 'EMP-9', wbs: 'WBS-9'});
       check('a stay added by Zuna keeps the guest email and mobile', x.status === 200 && x.j.row.email === 'vivek@acme.example' && x.j.row.phone === '+91 98450 00001');
       m0 = mails.length; await run(); const nw = mails.slice(m0), gm = nw.find((m) => m.to[0] === 'vivek@acme.example'), om = nw.find((m) => /^Booking acknowledged/.test(m.subject));
@@ -402,6 +476,11 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
         check('the server voucher has the Zuna and client logos and the stay details', /\/Im0 /.test(pdf) && /\/Im1 /.test(pdf) && pdf.includes('(Room A2)') && pdf.includes('(EMP-9)') && pdf.includes('(vivek@acme.example)') && pdf.includes('(Zuna Hotel Desk)')); }
       check('the guest house gets a "Booking acknowledged" email with the voucher', !!om && om.to.join() === 'frontdesk@acmehouse.example' && om.cc.join() === 'hotel@zuna.ai' && om.reply_to === 'hotel@zuna.ai' && isPdf(om.attachments && om.attachments[0]) && /^Booking acknowledged · Mr\. Vivek Gupta · Room A2 · /.test(om.subject) && /As per your confirmation/.test(om.text) && /If any detail doesn't match your records/.test(om.text) && !/Google Maps/.test(om.html), om && JSON.stringify([om.to, om.cc, om.subject]));
       check('two emails for the stay, no more', nw.length === 2);
+      { const nb = notices("kind = 'new_booking' AND body LIKE '%Vivek Gupta%'");
+        check('new automatic booking: a notice for the Zuna admin and the client admin', nb.length === 2 && nb.some((n) => n.user_email === 'boss@zuna.example' && n.url === '/admin' && /Acme$/.test(n.title)) && nb.some((n) => n.user_email === 'meera@acme.example' && n.url === '/#bookings')
+          && nb.every((n) => /^Mr\. Vivek Gupta · Acme House · \d+ \w{3} \d{4} – \d+ \w{3} \d{4} · Room A2$/.test(n.body)), JSON.stringify(nb.map((n) => [n.user_email, n.title, n.body])));
+        const to = pushedTo(p0); check('one push per device for the run', to.length === 2 && new Set(to).size === 2 && to.includes(dev(1).endpoint) && to.includes(dev(2).endpoint), JSON.stringify(to));
+        const pm = await pend(meera, dev(2).endpoint); check('client admin device gets the new booking', pm.items.length === 1 && pm.items[0].title === 'New guest house booking'); }
       m0 = mails.length; await run(); check('a second run sends nothing', mails.length === m0);
       x = await B(asha, 'bookings/voucher', {property: 'Acme House', guest: 'Mr. Vivek Gupta', check_in: D(30)});
       check('dashboard voucher: the same details as the emailed voucher', x.status === 200 && /^ZUNA\d+$/.test(x.j.trip.code) && x.j.trip.room === 'A2' && x.j.trip.plan === 'EP' && x.j.trip.booked_by === 'Zuna Hotel Desk' && x.j.trip.title === 'Mr.' && x.j.trip.name === 'Vivek Gupta' && x.j.trip.cc === undefined);
@@ -416,10 +495,15 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
       m0 = mails.length; await run();
       { const nm = mails.slice(m0), g2 = nm.find((m) => /^Booking confirmed · Mr\. No Mail/.test(m.subject));
         check('a stay without the guest email goes at once to the CCs', !!g2 && g2.to[0] === 'desk@zuna.example' && isPdf(g2.attachments[0]) && !/· Room /.test(g2.subject) && nm.length === 2, JSON.stringify(nm.map((m) => [m.to, m.subject]))); }
+      { const mi = notices("kind = 'mail_issue' AND body LIKE '%No Mail%'");
+        check('sent without a guest email: "needs attention" notice for Zuna admins only', mi.length === 1 && mi[0].user_email === 'boss@zuna.example' && mi[0].title === 'Booking email needs attention' && /^Mr\. No Mail · Acme House · no guest email, sent to the CCs$/.test(mi[0].body) && mi[0].url === '/admin', JSON.stringify(mi)); }
+      delete env.VAPID_PRIVATE_KEY; p0 = pushes.length;
       // a guest house with no team email and no contact email
       await A('gh', {client_id: acme, name: 'Quiet House', city: 'Pune', status: 'Live', address: '2 Side Rd', room_types: [{name: 'Std', rooms: 1, room_nos: 'Q1', occupancy: 'Single', grades: []}], contacts: [{name: 'Mohan', phone: '+91 90000 11111'}]});
       await stay('Quiet Guest', D(20), D(21), {property: 'Quiet House', room: 'Q1', email: 'quiet@acme.example'});
       m0 = mails.length; await run(); let rows = await log();
+      check('push: nothing sent when VAPID_PRIVATE_KEY is absent (the emails still go)', pushes.length === p0 && mails.length > m0);
+      env.VAPID_PRIVATE_KEY = vapidD;
       check('no guest house email: recorded as "no email address", the guest is still emailed', mails.length === m0 + 1 && mails[m0].to[0] === 'quiet@acme.example' && rows.some((r) => r.guest === 'Mr. Quiet Guest' && r.kind === 'operator' && r.status === 'no email address') && rows.some((r) => r.guest === 'Mr. Quiet Guest' && r.kind === 'guest' && r.status === 'sent'));
       // a failed send is tried again on later runs, 3 times in all, then can be sent again by hand
       await stay('Fail Guest', D(60), D(61), {email: 'fail@acme.example'});
@@ -427,6 +511,8 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
       try { for (let i = 0; i < 4; i++) await run(); } finally { globalThis.fetch = okFetch; }
       rows = await log(); const fr = rows.find((r) => r.guest === 'Mr. Fail Guest' && r.kind === 'guest');
       check('a failed email is retried on later runs, 3 tries in all', tries === 6 && !!fr && fr.status === 'failed' && fr.tries === 3, tries + ' ' + JSON.stringify(fr));
+      { const fi = notices("kind = 'mail_issue' AND body LIKE '%Fail Guest%'");
+        check('failed for good (3 tries): one "needs attention" notice per email', fi.length === 2 && fi.some((n) => /the guest email could not be sent$/.test(n.body)) && fi.some((n) => /the guest house email could not be sent$/.test(n.body)), JSON.stringify(fi.map((n) => n.body))); }
       m0 = mails.length; x = await A('automail/resend', {client_id: acme, key: fr.key, kind: 'guest'});
       check('admin sends a failed email again', x.status === 200 && x.j.row.status === 'sent' && mails.length === m0 + 1 && mails[m0].to[0] === 'fail@acme.example');
       check('a sent email is not sent again', (await A('automail/resend', {client_id: acme, key: fr.key, kind: 'guest'})).status === 409);
@@ -434,6 +520,27 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
       x = await A('audit', {}); check('automatic email actions are in the audit log', x.j.rows.some((r) => r.action === 'Switched automatic guest house emails') && x.j.rows.some((r) => r.action === 'Sent a guest house booking email again'));
       x = await A('automail', {client_id: acme, on: false}); await stay('Late Guest', D(70), D(71), {email: 'late@acme.example'});
       m0 = mails.length; await run(); check('switched off: nothing is sent', x.status === 200 && mails.length === m0 && (await A('state', {})).j.clients.find((c) => c.id === acme).auto_gh_mail === false);
+      // ---- daily summary (8:00 AM IST, the 02:30 UTC job) ----
+      const ist = (n) => new Date(Date.now() + 5.5 * 3600e3 + n * 864e5).toISOString().slice(0, 10);
+      await stay('Arriving Today', ist(0), ist(2)); await stay('Leaving Today', ist(-2), ist(0)); await stay('Leaving Too', ist(-1), ist(0));
+      { const names = new Set(DB.raw.prepare('SELECT name FROM guesthouses WHERE client_id = ?').all(acme).map((g) => g.name)), seen = new Set();
+        const live = JSON.parse(DB.raw.prepare("SELECT json FROM datasets WHERE id = 'bookings'").get().json).filter((r) => names.has(r.property) && r.status === 'Confirmed' && !seen.has(r.property + r.guest + r.check_in) && seen.add(r.property + r.guest + r.check_in));
+        const ins = live.filter((r) => r.check_in === ist(0)).length, outs = live.filter((r) => r.check_out === ist(0)).length, pl = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+        const nightly = async () => { const ps = []; await worker.scheduled({cron: '30 2 * * *'}, env, {waitUntil: (p) => ps.push(p)}); await Promise.allSettled(ps); };
+        p0 = pushes.length; await nightly(); const dn = notices("kind = 'daily'");
+        check('daily summary: check-ins and check-outs today, to the client users', dn.length === 1 && dn[0].user_email === 'meera@acme.example' && dn[0].title === "Today's check-ins and check-outs" && dn[0].url === '/'
+          && dn[0].body === pl(ins, 'check-in') + ', ' + pl(outs, 'check-out') + ' today at Acme guest houses' && ins >= 1 && outs >= 2, JSON.stringify(dn.map((n) => n.body)) + ' ' + ins + '/' + outs);
+        check('daily summary: one push to the client device', JSON.stringify(pushedTo(p0)) === JSON.stringify([dev(2).endpoint]));
+        await nightly(); check('daily summary: not repeated the same day', notices("kind = 'daily'").length === 1);
+        await P(meera, '/api/notifications/prefs', {kinds: {daily: false}}); DB.raw.prepare("DELETE FROM notices WHERE kind = 'daily'").run(); await nightly();
+        check('daily summary: none when switched off', notices("kind = 'daily'").length === 0); await P(meera, '/api/notifications/prefs', {kinds: {daily: true}}); }
+      // a device the push service no longer knows (404/410) is removed
+      push.status = 410; x = await P(meera, '/api/notifications/test', {}); push.status = 201;
+      check('push: 410 from the push service deletes the subscription', x.status === 200 && x.j.sent === 0 && !DB.raw.prepare('SELECT 1 FROM push_subs WHERE endpoint = ?').get(dev(2).endpoint));
+      await P(meera, '/api/push/subscribe', {subscription: dev(2)});
+      // signing out stops this device getting the notifications
+      { const c2 = await loginAs('boss@zuna.example'); await P(c2, '/api/push/subscribe', {subscription: dev(4)}); await call('/logout', {cookie: c2});
+        check('log out: that device stops getting notifications, other devices keep them', !DB.raw.prepare('SELECT 1 FROM push_subs WHERE endpoint = ?').get(dev(4).endpoint) && !!DB.raw.prepare('SELECT 1 FROM push_subs WHERE endpoint = ?').get(dev(1).endpoint)); }
     }
     { // rates and blackout dates (Zuna admin only)
       const st = (await A('state', {})).j.clients.find((c) => c.id === acme), g0 = st.guesthouses.find((g) => g.property === 'Acme House');
@@ -622,8 +729,16 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
       check('live sync: signing secret saved, never sent back', x.status === 200 && x.j.sync.signing.has_secret && x.j.sync.signing.client === 'C1' && !JSON.stringify(x.j).includes(SECRET) && x.j.synced && x.j.synced.ok, JSON.stringify(x.j.synced));
       check('live sync: portal signs its own token the partner accepts', signedCalls > 0);
       check('live sync: audit log keeps no signing secret', !DB.raw.prepare("SELECT 1 FROM audit WHERE detail LIKE ?").get('%' + SECRET + '%'));
+      const sn = () => DB.raw.prepare("SELECT title, body, user_email, url FROM notices WHERE kind = 'sync' ORDER BY id").all();
+      check('live sync working: no sync notices', sn().length === 0);
       partnerDown = true; x = await A('sync/run', {client_id: sco});
       check('live sync: an IP refusal is reported plainly and kept as last error', x.status === 502 && /allow-list/.test(x.j.error) && /allow-list/.test(x.j.sync.last_error) && !!x.j.sync.last_ok);
+      check('live sync fails: one "problem" notice for Zuna admins', sn().length === 1 && sn()[0].title === 'Hotel live sync problem' && /^Sync Co · .*allow-list/.test(sn()[0].body) && sn()[0].user_email === 'boss@zuna.example' && sn()[0].url === '/admin', JSON.stringify(sn()));
+      await A('sync/run', {client_id: sco}); await A('sync/run', {client_id: sco});
+      check('live sync still failing: no more notices for the same incident', sn().length === 1);
+      partnerDown = false; x = await A('sync/run', {client_id: sco});
+      check('live sync works again: one "back to normal" notice', x.status === 200 && sn().length === 2 && sn()[1].title === 'Hotel live sync back to normal');
+      await A('sync/run', {client_id: sco}); check('live sync working: no further notices', sn().length === 2);
       globalThis.fetch = prevFetch;
     }
     { // audit log + backups (Zuna admin only)

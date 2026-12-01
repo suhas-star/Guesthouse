@@ -20,8 +20,8 @@ const SEC = {
   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
   "cross-origin-opener-policy": "same-origin"
 };
-// Pages only: scripts/styles are inline by design; the only external file is the chart library.
-const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+// Pages only: scripts/styles are inline by design; the only external file is the chart library. The app manifest and service worker are same-origin.
+const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const ADMIN_CSP = CSP.replace("connect-src 'self'", "connect-src 'self' https://photon.komoot.io");
 const html = (body, extra = {}) => new Response(body, {headers: {"content-type": "text/html; charset=utf-8", "content-security-policy": CSP, ...SEC, ...extra}});
 const json = (obj, status = 200, extra = {}) => new Response(JSON.stringify(obj), {status, headers: {"content-type": "application/json", ...SEC, ...extra}});
@@ -420,13 +420,17 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS stay_contacts (client_id INTEGER NOT NULL, key TEXT NOT NULL, email TEXT, phone TEXT, emp_code TEXT, wbs TEXT, updated TEXT, PRIMARY KEY (client_id, key))",
   "CREATE TABLE IF NOT EXISTS gh_mail (client_id INTEGER NOT NULL, key TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'guest', sig TEXT, status TEXT, guest TEXT, property TEXT, check_in TEXT, check_out TEXT, to_addr TEXT, cc_addr TEXT, subject TEXT, result TEXT, tries INTEGER DEFAULT 0, created TEXT, sent_at TEXT, PRIMARY KEY (client_id, key, kind))",
   "CREATE INDEX IF NOT EXISTS gh_mail_out ON gh_mail (client_id, check_out)",
+  // push notifications: one row per device (browser push subscription) and one per notice for a user
+  "CREATE TABLE IF NOT EXISTS push_subs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_email TEXT NOT NULL, endpoint TEXT UNIQUE NOT NULL, p256dh TEXT, auth TEXT, ua TEXT, created TEXT, last_ok TEXT, session TEXT, seen_id INTEGER DEFAULT 0, pushed_id INTEGER DEFAULT 0)",
+  "CREATE TABLE IF NOT EXISTS notices (id INTEGER PRIMARY KEY AUTOINCREMENT, user_email TEXT NOT NULL, kind TEXT, title TEXT, body TEXT, url TEXT, tag TEXT, created TEXT, delivered_at TEXT, read_at TEXT)",
+  "CREATE INDEX IF NOT EXISTS notices_user ON notices (user_email, id)",
   "CREATE TABLE IF NOT EXISTS tx_removed (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, code TEXT NOT NULL, row TEXT NOT NULL, upload_id INTEGER, by_email TEXT, at TEXT, restored TEXT)",
 ];
 let schemaReady = false;
 async function ensureSchema(env) {
   if (schemaReady) return;
   for (const q of SCHEMA) await env.DB.prepare(q).run();
-  for (const c of ["users ADD COLUMN role TEXT", "users ADD COLUMN client_id INTEGER", "guesthouses ADD COLUMN state TEXT", "guesthouses ADD COLUMN country TEXT", "room_types ADD COLUMN bed_type TEXT", "clients ADD COLUMN legal_name TEXT", "users ADD COLUMN tx_access INTEGER", "tx_uploads ADD COLUMN hash TEXT", "tx_uploads ADD COLUMN file_id INTEGER", "transactions ADD COLUMN held INTEGER", "users ADD COLUMN book_access INTEGER", "clients ADD COLUMN mail_cc TEXT", "clients ADD COLUMN mail_bcc TEXT", "trips ADD COLUMN wbs TEXT", "clients ADD COLUMN elig TEXT", "clients ADD COLUMN svc_fee REAL", "guesthouses ADD COLUMN checkin_time TEXT", "guesthouses ADD COLUMN checkout_time TEXT", "guesthouses ADD COLUMN team_emails TEXT", "gh_rates ADD COLUMN plan TEXT", "gh_rates ADD COLUMN fare_double REAL", "gh_rates ADD COLUMN extra_bed REAL", "trips ADD COLUMN plan TEXT", "trips ADD COLUMN cancel_charge REAL", "trips ADD COLUMN cancel_basis TEXT", "tx_sync ADD COLUMN fee REAL", "tx_sync ADD COLUMN fee_gst REAL", "tx_sync ADD COLUMN hotel_gst REAL", "tx_sync ADD COLUMN gst_slab INTEGER", "tx_sync ADD COLUMN jwt_secret TEXT", "tx_sync ADD COLUMN jwt_iss TEXT", "tx_sync ADD COLUMN jwt_aud TEXT", "tx_sync ADD COLUMN jwt_client TEXT", "tx_sync ADD COLUMN jwt_corporate TEXT", "tx_sync ADD COLUMN last_voucher TEXT", "clients ADD COLUMN auto_gh_mail INTEGER DEFAULT 0", "clients ADD COLUMN logo_jpeg TEXT"]) { try { await env.DB.prepare("ALTER TABLE " + c).run(); } catch (e) { /* exists */ } }
+  for (const c of ["users ADD COLUMN role TEXT", "users ADD COLUMN client_id INTEGER", "guesthouses ADD COLUMN state TEXT", "guesthouses ADD COLUMN country TEXT", "room_types ADD COLUMN bed_type TEXT", "clients ADD COLUMN legal_name TEXT", "users ADD COLUMN tx_access INTEGER", "tx_uploads ADD COLUMN hash TEXT", "tx_uploads ADD COLUMN file_id INTEGER", "transactions ADD COLUMN held INTEGER", "users ADD COLUMN book_access INTEGER", "clients ADD COLUMN mail_cc TEXT", "clients ADD COLUMN mail_bcc TEXT", "trips ADD COLUMN wbs TEXT", "clients ADD COLUMN elig TEXT", "clients ADD COLUMN svc_fee REAL", "guesthouses ADD COLUMN checkin_time TEXT", "guesthouses ADD COLUMN checkout_time TEXT", "guesthouses ADD COLUMN team_emails TEXT", "gh_rates ADD COLUMN plan TEXT", "gh_rates ADD COLUMN fare_double REAL", "gh_rates ADD COLUMN extra_bed REAL", "trips ADD COLUMN plan TEXT", "trips ADD COLUMN cancel_charge REAL", "trips ADD COLUMN cancel_basis TEXT", "tx_sync ADD COLUMN fee REAL", "tx_sync ADD COLUMN fee_gst REAL", "tx_sync ADD COLUMN hotel_gst REAL", "tx_sync ADD COLUMN gst_slab INTEGER", "tx_sync ADD COLUMN jwt_secret TEXT", "tx_sync ADD COLUMN jwt_iss TEXT", "tx_sync ADD COLUMN jwt_aud TEXT", "tx_sync ADD COLUMN jwt_client TEXT", "tx_sync ADD COLUMN jwt_corporate TEXT", "tx_sync ADD COLUMN last_voucher TEXT", "clients ADD COLUMN auto_gh_mail INTEGER DEFAULT 0", "clients ADD COLUMN logo_jpeg TEXT", "users ADD COLUMN notify TEXT"]) { try { await env.DB.prepare("ALTER TABLE " + c).run(); } catch (e) { /* exists */ } }
   schemaReady = true;
 }
 const DEFAULT_GRADES = "M1,M2,M3,M4,M5,M6,M7,M8,P1,P2,P3,E1,E2,E3,E4,E5,E6,E7";
@@ -885,7 +889,7 @@ async function backupList(env) {
    One row for every change made through the portal (and every sign-in): who, when, what, on which client, from which IP.
    Written after the request has been handled; reads (lists, quotes, previews) are not logged. Secrets and files are never stored. */
 const AUDIT_READS = new Set(["/api/admin/state", "/api/admin/quote", "/api/admin/tx/preview", "/api/admin/tx/stored", "/api/admin/tx/uploads", "/api/admin/tx/file", "/api/admin/backups", "/api/admin/backup/download", "/api/admin/audit",
-  "/api/manage/state", "/api/admin/overview", "/api/admin/sync/state", "/api/admin/sync/test", "/api/admin/automail/log", "/api/tx/voucher", "/api/book/avail", "/api/book/quote", "/api/book/cancel/preview", "/api/trips", "/api/bookings", "/api/bookings/voucher", "/api/guests", "/api/tx"]);
+  "/api/manage/state", "/api/admin/overview", "/api/admin/sync/state", "/api/admin/sync/test", "/api/admin/automail/log", "/api/notifications/state", "/api/notifications/read", "/api/tx/voucher", "/api/book/avail", "/api/book/quote", "/api/book/cancel/preview", "/api/trips", "/api/bookings", "/api/bookings/voucher", "/api/guests", "/api/tx"]);
 const AUDIT_LABEL = {"/api/login": "Signed in", "/api/forgot": "Asked for a password reset code", "/api/reset": "Reset own password", "/api/vouchers": "Hotel Desk update",
   "/api/book": "Booked a stay", "/api/book/update": "Changed a booking", "/api/book/cancel": "Cancelled a booking", "/api/book/resend": "Sent the booking email",
   "/api/admin/rate": "Saved a rate", "/api/admin/block": "Saved blackout dates", "/api/admin/svc": "Changed the service charge", "/api/admin/cancel": "Saved a cancellation policy", "/api/admin/bulk": "Bulk update",
@@ -896,8 +900,9 @@ const AUDIT_LABEL = {"/api/login": "Signed in", "/api/forgot": "Asked for a pass
   "/api/admin/sync/save": "Changed the live hotel sync settings", "/api/admin/sync/run": "Ran the live hotel sync",
   "/api/admin/tx/import": "Uploaded a hotel report", "/api/admin/tx/undo": "Undid a hotel report upload", "/api/admin/tx/keep": "Kept a possible duplicate", "/api/admin/tx/remove": "Removed a hotel booking", "/api/admin/tx/restore": "Restored a hotel booking",
   "/api/admin/user": "Saved a user", "/api/admin/user/access": "Changed a user's access", "/api/admin/user/reset": "Reset a user's password", "/api/admin/reminders": "Sent document reminders", "/api/admin/backup": "Backed up the data now",
+  "/api/push/subscribe": "Turned on notifications on a device", "/api/push/unsubscribe": "Turned off notifications on a device", "/api/notifications/prefs": "Changed notification settings", "/api/notifications/test": "Sent a test notification",
   "/api/manage/user": "Saved a user", "/api/manage/user/access": "Changed a user's access", "/api/manage/user/reset": "Reset a user's password"};
-const AUDIT_DROP = /^(password|pw|new_password|new_pw|old_password|current|code|token|relay_key|jwt_secret|pdf|data|file|content|logo|logo_jpeg|image|photo|csv|rows|xlsx|b64)$/i;
+const AUDIT_DROP = /^(password|pw|new_password|new_pw|old_password|current|code|token|relay_key|jwt_secret|pdf|data|file|content|logo|logo_jpeg|image|photo|csv|rows|xlsx|b64|subscription|endpoint|p256dh|auth|keys)$/i;
 const auditClean = (v, d) => { if (v == null) return v; if (typeof v === "string") return v.length > 160 ? v.slice(0, 160) + "…" : v; if (typeof v !== "object") return v; if (d > 2) return "…";
   if (Array.isArray(v)) return v.length > 12 ? v.slice(0, 12).map((x) => auditClean(x, d + 1)).concat(["… " + (v.length - 12) + " more"]) : v.map((x) => auditClean(x, d + 1));
   const o = {}; for (const [k, x] of Object.entries(v)) { if (AUDIT_DROP.test(k)) { if (x) o[k] = "(not stored)"; continue; } o[k] = auditClean(x, d + 1); } return o; };
@@ -1262,6 +1267,7 @@ async function autoSendOne(env, client, gh, x, kind, pdfFor, manual) {
     if (res === "sent" && !pdf) res = "sent without the voucher"; }
   catch (e) { res = "failed"; }
   const status = /^sent/.test(res) ? "sent" : res === "no email address" ? "no email address" : "failed";
+  if (!manual) await autoNotify(env, client, x, trip, kind, status, prev).catch(() => null);   // push notifications must never stop the emails
   await env.DB.prepare("UPDATE gh_mail SET status = ?, result = ?, to_addr = ?, cc_addr = ?, subject = ?, sig = ?, guest = ?, property = ?, check_in = ?, check_out = ?, sent_at = ?, tries = tries + 1 WHERE client_id = ? AND key = ? AND kind = ?")
     .bind(status, (manual ? "sent again by " + manual + ": " : "") + res, info.to || "", info.cc || "", info.subject || "", autoSig(x), ...cols, new Date().toISOString(), client.id, key, kind).run();
   return status;
@@ -1288,8 +1294,9 @@ async function autoGhMail(env) {
   await ensureSchema(env); if (!env.RESEND_API_KEY) return {stays: 0};
   const {results: clients} = await env.DB.prepare("SELECT id, name, legal_name, mail_cc, mail_bcc, logo_jpeg FROM clients WHERE active = 1 AND auto_gh_mail = 1 ORDER BY id").all();
   if (!clients.length) return {stays: 0};
-  const rows = (await readSet(env, "bookings")).rows; let n = 0;
+  const rows = (await readSet(env, "bookings")).rows, s0 = noticeSeq; let n = 0;
   for (const c of clients) { if (n >= AUTO_BATCH) break; try { n += await autoClient(env, c, rows, AUTO_BATCH - n); } catch (e) { console.error("auto mail", c.id, e && e.message); } }
+  await flushIf(env, s0);   // one push per device for the whole run
   return {stays: n};
 }
 // admin: switch on/off, the log, send again
@@ -1708,8 +1715,8 @@ async function syncRun(env, cid, by, mode) {
       if (r.status === 200 && o.result) { res.added = o.result.added; res.changed = o.result.changed; res.held = o.result.held || 0; res.upload_id = o.upload_id; }
       else if (r.status !== 409) throw new Error(o.error || "Could not save the bookings.");
     }
-    await save(true, null); return {ok: true, result: res};
-  } catch (e) { await save(false, e.message || String(e)); return {ok: false, error: e.message || String(e), result: res}; }
+    await save(true, null); await syncNotify(env, cid, c.last_error, null); return {ok: true, result: res};
+  } catch (e) { await save(false, e.message || String(e)); await syncNotify(env, cid, c.last_error, e.message || String(e)); return {ok: false, error: e.message || String(e), result: res}; }
 }
 async function syncAll(env, mode) {
   await ensureSchema(env);
@@ -1976,6 +1983,177 @@ async function dashboard(env, user, url) {
   return html(page);
 }
 
+/* ---------- Installable app (PWA) ----------
+   build.py fills these in: the web app manifest (manifest.json), the service worker (sw.js), the offline page (offline.html)
+   and the app icons (assets/icon_*.b64, made by tools/make_pwa_icons.py). None of it is personal, so it may be cached. */
+const PWA_MANIFEST = "";
+const PWA_SW = "";
+const OFFLINE_PAGE = "";
+const PWA_ICONS = {};
+let pwaIconBytes = {};
+function pwaStatic(path) {
+  if (path === "/manifest.webmanifest") return new Response(PWA_MANIFEST, {headers: {...SEC, "content-type": "application/manifest+json", "cache-control": "public, max-age=3600"}});
+  // the service worker: always checked for a new version (no-cache), allowed to control the whole site
+  if (path === "/sw.js") return new Response(PWA_SW, {headers: {...SEC, "content-type": "application/javascript; charset=utf-8", "cache-control": "no-cache", "service-worker-allowed": "/", "content-security-policy": "default-src 'self'"}});
+  if (path === "/offline") return html(OFFLINE_PAGE);
+  const m = path.match(/^\/icons\/([a-z0-9-]+\.png)$/);
+  if (m && PWA_ICONS[m[1]]) return new Response(pwaIconBytes[m[1]] || (pwaIconBytes[m[1]] = b64Bytes(PWA_ICONS[m[1]])), {headers: {...SEC, "content-type": "image/png", "cache-control": "public, max-age=31536000, immutable"}});
+  return null;
+}
+
+/* ---------- Push notifications (Web Push without a payload) ----------
+   Things worth knowing become rows in `notices` (only for users who turned notifications on for a device). The server then sends
+   an empty push, signed with the VAPID key, at most once per device per run; the service worker wakes up, asks
+   GET /api/notifications/pending (same origin, signed in) and shows the new notices. No payload means no message encryption.
+   Worker secret VAPID_PRIVATE_KEY (base64url "d" of the P-256 key) switches sending on; without it nothing is sent. */
+const VAPID_PUBLIC_KEY = "BMMcHyJc3l22M5gG8a83LGw3IeGYqqPErIQSvtThGNbWqfnP2JupyCtKTN18qN3uQPc6z6xHxrQpGw8PKdBARds";
+const VAPID_SUBJECT = "mailto:hotel@zuna.ai";
+const vapidPub = (env) => env.VAPID_PUBLIC_KEY || VAPID_PUBLIC_KEY;   // a var VAPID_PUBLIC_KEY replaces the built-in key (key rotation, tests)
+const NOTIFY_KINDS = {   // admin: Zuna admins; client: client admins and users of that client. All on until switched off.
+  mail_issue: {label: "Booking email needs attention", hint: "An automatic guest house email failed, or went out without the guest's email", admin: true},
+  sync: {label: "Hotel live sync problems", hint: "When the live hotel sync stops working, and when it is back to normal", admin: true},
+  new_booking: {label: "New guest house bookings", hint: "Each new confirmed guest house stay", admin: true, client: true},
+  daily: {label: "Today's check-ins and check-outs", hint: "Every morning at 8:00 AM, when there are any", client: true},
+};
+const kindsFor = (u) => Object.keys(NOTIFY_KINDS).filter((k) => u.admin ? NOTIFY_KINDS[k].admin : u.client_id ? NOTIFY_KINDS[k].client : false);
+const wants = (row, kind) => { const p = jparse(row && row.notify, {}); return !(p && typeof p === "object" && p[kind] === false); };
+// only the browsers' own push services (Chrome/Edge/Firefox/Safari/Windows), so the server never posts anywhere else
+const PUSH_HOST = /^(fcm\.googleapis\.com|android\.googleapis\.com|([a-z0-9-]+\.)*push\.services\.mozilla\.com|([a-z0-9-]+\.)*push\.apple\.com|([a-z0-9-]+\.)*notify\.windows\.com)$/;
+const pushEndpointOk = (e) => { try { const u = new URL(e); return u.protocol === "https:" && !u.port && PUSH_HOST.test(u.hostname) && e.length <= 1000; } catch (x) { return false; } };
+const b64u = (u) => bytesB64(u).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const b64uBytes = (s) => { s = String(s).trim().replace(/-/g, "+").replace(/_/g, "/"); return b64Bytes(s + "===".slice((s.length + 3) % 4)); };
+let noticeSeq = 0, vapidKey = null;
+// add a notice for every matching user who has a device signed up and wants this kind; returns how many were added
+async function notify(env, who, kind, n) {
+  try {
+    const {results} = await env.DB.prepare("SELECT DISTINCT u.email, u.notify FROM users u JOIN push_subs s ON s.user_email = u.email WHERE u.active = 1 AND "
+      + (who.admins ? "u.role = 'admin'" : "u.client_id = ? AND COALESCE(u.role, '') != 'admin'")).bind(...(who.admins ? [] : [who.client_id])).all();
+    const to = results.filter((u) => wants(u, kind)); if (!to.length) return 0;
+    const now = new Date().toISOString(), v = [kind, clean(n.title, 120), clean(n.body, 300), /^\/(?!\/)/.test(n.url || "") ? n.url : "/", clean(n.tag, 120) || null, now];
+    const out = await env.DB.batch(to.map((u) => n.once   // once: not again for the same tag (the daily summary)
+      ? env.DB.prepare("INSERT INTO notices (user_email, kind, title, body, url, tag, created) SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM notices WHERE user_email = ? AND tag = ?)").bind(u.email, ...v, u.email, v[4])
+      : env.DB.prepare("INSERT INTO notices (user_email, kind, title, body, url, tag, created) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(u.email, ...v)));
+    const added = out.reduce((s, r) => s + ((r && r.meta ? r.meta.changes : r && r.changes) || 0), 0);
+    noticeSeq += added; return added;
+  } catch (e) { console.error("notify", e && e.message); return 0; }
+}
+async function vapidAuth(env, endpoint) {
+  if (!vapidKey || vapidKey.d !== env.VAPID_PRIVATE_KEY || vapidKey.pub !== vapidPub(env)) {
+    const pub = b64uBytes(vapidPub(env));
+    vapidKey = {d: env.VAPID_PRIVATE_KEY, pub: vapidPub(env), key: await crypto.subtle.importKey("jwk", {kty: "EC", crv: "P-256", x: b64u(pub.subarray(1, 33)), y: b64u(pub.subarray(33, 65)), d: String(env.VAPID_PRIVATE_KEY).trim(), ext: true},
+      {name: "ECDSA", namedCurve: "P-256"}, false, ["sign"])}; }
+  const part = (o) => b64u(new TextEncoder().encode(JSON.stringify(o)));
+  const unsigned = part({typ: "JWT", alg: "ES256"}) + "." + part({aud: new URL(endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: VAPID_SUBJECT});
+  const sig = new Uint8Array(await crypto.subtle.sign({name: "ECDSA", hash: "SHA-256"}, vapidKey.key, new TextEncoder().encode(unsigned)));
+  return "vapid t=" + unsigned + "." + b64u(sig) + ", k=" + vapidPub(env);
+}
+// one empty push to every device (of `email`, or of everyone) that has notices it hasn't been woken for yet
+async function pushFlush(env, email) {
+  if (!env.VAPID_PRIVATE_KEY) return {sent: 0, off: true};
+  let sent = 0, gone = 0;
+  try {
+    const {results} = await env.DB.prepare("SELECT s.id, s.endpoint, s.pushed_id, (SELECT MAX(n.id) FROM notices n WHERE n.user_email = s.user_email) AS top FROM push_subs s" + (email ? " WHERE s.user_email = ?" : "")).bind(...(email ? [email] : [])).all();
+    const due = results.filter((s) => s.top && s.top > (s.pushed_id || 0)).slice(0, 200);
+    for (let i = 0; i < due.length; i += 10) await Promise.all(due.slice(i, i + 10).map(async (s) => {
+      let st = 0; try { const r = await fetch(s.endpoint, {method: "POST", headers: {authorization: await vapidAuth(env, s.endpoint), ttl: "86400", urgency: "normal"}, signal: AbortSignal.timeout(8000)}); st = r.status; } catch (e) { st = 0; }
+      if (st === 404 || st === 410) { gone++; await env.DB.prepare("DELETE FROM push_subs WHERE id = ?").bind(s.id).run(); return; }   // the device unsubscribed or the browser dropped it
+      if (st >= 200 && st < 300) sent++;
+      if ((st >= 200 && st < 300) || (st >= 400 && st < 500 && st !== 429))   // delivered, or refused for good: don't push these again; busy/down: next run tries again
+        await env.DB.prepare("UPDATE push_subs SET pushed_id = ?" + (st < 300 ? ", last_ok = ?" : "") + " WHERE id = ?").bind(...(st < 300 ? [s.top, new Date().toISOString(), s.id] : [s.top, s.id])).run();
+    }));
+  } catch (e) { console.error("push", e && e.message); }
+  return {sent, gone};
+}
+const flushIf = async (env, s0) => { if (noticeSeq > s0) await pushFlush(env).catch(() => null); };
+// automatic guest house emails: a new stay (first try of the guest email), and an email that needs a person to look at it
+async function autoNotify(env, client, x, trip, kind, status, prev) {
+  const tries = (prev ? +prev.tries || 0 : 0) + 1, who = [x.guest || trip.guest, x.property].filter(Boolean).join(" · ");
+  const reason = status === "failed" && tries >= AUTO_TRIES ? (kind === "operator" ? "the guest house email could not be sent" : "the guest email could not be sent")
+    : kind !== "guest" ? "" : status === "no email address" ? "no guest email and no CC, so nothing was sent" : status === "sent" && !trip.email ? "no guest email, sent to the CCs" : "";
+  if (reason) await notify(env, {admins: true}, "mail_issue", {title: "Booking email needs attention", body: who + " · " + reason, url: "/admin", tag: "mail|" + client.id + "|" + autoKey(x) + "|" + kind});
+  if (kind === "guest" && !prev) {
+    const body = [x.guest || trip.guest, x.property, fmtD(x.check_in) + (x.check_out ? " – " + fmtD(x.check_out) : ""), trip.room ? "Room " + trip.room : ""].filter(Boolean).join(" · ");
+    await notify(env, {admins: true}, "new_booking", {title: "New guest house booking · " + (client.name || ""), body, url: "/admin", tag: "new|" + client.id + "|" + autoKey(x)});
+    await notify(env, {client_id: client.id}, "new_booking", {title: "New guest house booking", body, url: "/#bookings", tag: "new|" + client.id + "|" + autoKey(x)});
+  }
+}
+// live hotel sync: one notice when it starts failing (not again while it keeps failing), one when it works again
+async function syncNotify(env, cid, prevErr, err) {
+  try {
+    if (err ? prevErr : !prevErr) return;
+    const cl = await env.DB.prepare("SELECT name FROM clients WHERE id = ?").bind(cid).first(), nm = (cl && cl.name) || "Client " + cid, s0 = noticeSeq;
+    await notify(env, {admins: true}, "sync", err ? {title: "Hotel live sync problem", body: nm + " · " + String(err).slice(0, 200), url: "/admin", tag: "sync|" + cid}
+      : {title: "Hotel live sync back to normal", body: nm + " · hotel bookings are syncing again", url: "/admin", tag: "sync|" + cid});
+    await flushIf(env, s0);
+  } catch (e) { console.error("sync notice", e && e.message); }
+}
+// 8:00 AM IST (the nightly 02:30 UTC job): today's check-ins and check-outs at each client's guest houses, when there are any
+async function dailyNotices(env) {
+  await ensureSchema(env);
+  if (!env.VAPID_PRIVATE_KEY) return {clients: 0};
+  const today = istToday(), rows = (await readSet(env, "bookings")).rows, s0 = noticeSeq, plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
+  const {results: cls} = await env.DB.prepare("SELECT id, name FROM clients WHERE active = 1 ORDER BY id").all(); let n = 0;
+  for (const c of cls) {
+    const {results: ghs} = await env.DB.prepare("SELECT name FROM guesthouses WHERE client_id = ?").bind(c.id).all(), names = new Set(ghs.map((g) => g.name)), seen = new Set();
+    const live = rows.filter((x) => { if (!names.has(x.property) || x.status !== "Confirmed") return false; const k = autoKey(x); if (seen.has(k)) return false; seen.add(k); return true; });
+    const ins = live.filter((x) => x.check_in === today).length, outs = live.filter((x) => x.check_out === today).length;
+    if (!ins && !outs) continue;
+    const body = [ins && plural(ins, "check-in"), outs && plural(outs, "check-out")].filter(Boolean).join(", ") + " today at " + c.name + " guest houses";
+    if (await notify(env, {client_id: c.id}, "daily", {title: "Today's check-ins and check-outs", body, url: "/", tag: "daily|" + c.id + "|" + today, once: true})) n++;
+  }
+  await env.DB.prepare("DELETE FROM notices WHERE created < ?").bind(new Date(Date.now() - 60 * 864e5).toISOString()).run().catch(() => null);
+  await flushIf(env, s0);
+  return {clients: n};
+}
+// the signed-in user's notification settings and devices
+async function pushApi(request, env, user, path) {
+  await ensureSchema(env);
+  if (path === "/api/notifications/pending") {   // the service worker, after a push: new notices for this device
+    const ep = new URL(request.url).searchParams.get("endpoint") || "";
+    const sub = ep ? await env.DB.prepare("SELECT id, seen_id FROM push_subs WHERE endpoint = ? AND user_email = ?").bind(ep, user.email).first() : null;
+    const {results} = await (sub ? env.DB.prepare("SELECT id, kind, title, body, url, tag, created FROM notices WHERE user_email = ? AND id > ? ORDER BY id LIMIT 20").bind(user.email, sub.seen_id || 0)
+      : env.DB.prepare("SELECT id, kind, title, body, url, tag, created FROM notices WHERE user_email = ? AND delivered_at IS NULL ORDER BY id LIMIT 20").bind(user.email)).all();
+    if (results.length) { const ids = results.map((r) => r.id), st = [env.DB.prepare("UPDATE notices SET delivered_at = ? WHERE delivered_at IS NULL AND user_email = ? AND id IN (" + ids.map(() => "?").join(",") + ")").bind(new Date().toISOString(), user.email, ...ids)];
+      if (sub) st.push(env.DB.prepare("UPDATE push_subs SET seen_id = ? WHERE id = ?").bind(Math.max(...ids), sub.id));
+      await env.DB.batch(st); }
+    return json({items: results.map((r) => ({id: r.id, kind: r.kind, title: r.title, body: r.body || "", url: r.url || "/", tag: r.tag || "", created: r.created}))});
+  }
+  let b; try { b = await request.json(); } catch (e) { return json({error: "Bad request."}, 400); }
+  const kinds = kindsFor(user), now = new Date().toISOString();
+  const view = async (ep) => { const me = await env.DB.prepare("SELECT notify FROM users WHERE email = ?").bind(user.email).first();
+    return {ready: !!env.VAPID_PRIVATE_KEY, public_key: vapidPub(env), kinds: kinds.map((k) => ({kind: k, label: NOTIFY_KINDS[k].label, hint: NOTIFY_KINDS[k].hint, on: wants(me, k)})),
+      device: !!(ep && await env.DB.prepare("SELECT 1 FROM push_subs WHERE endpoint = ? AND user_email = ?").bind(String(ep), user.email).first())}; };
+  if (path === "/api/notifications/state") return json(await view(b.endpoint));
+  if (path === "/api/push/subscribe") {
+    const s = b.subscription || {}, ep = String(s.endpoint || ""), k = s.keys || {}, key = (v, a, z) => typeof v === "string" && /^[A-Za-z0-9_-]+=*$/.test(v) && v.length >= a && v.length <= z;
+    if (!pushEndpointOk(ep) || !key(k.p256dh, 80, 100) || !key(k.auth, 16, 32)) return json({error: "This browser's notification service isn't supported."}, 400);
+    const tok = getCookie(request, COOKIE), top = await env.DB.prepare("SELECT MAX(id) AS m FROM notices WHERE user_email = ?").bind(user.email).first();
+    const seen = (top && top.m) || 0, ua = clean(request.headers.get("user-agent"), 200);
+    await env.DB.prepare("INSERT INTO push_subs (user_email, endpoint, p256dh, auth, ua, created, session, seen_id, pushed_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, ua = excluded.ua, session = excluded.session,"
+      + " seen_id = CASE WHEN push_subs.user_email = excluded.user_email THEN push_subs.seen_id ELSE excluded.seen_id END, pushed_id = CASE WHEN push_subs.user_email = excluded.user_email THEN push_subs.pushed_id ELSE excluded.pushed_id END, user_email = excluded.user_email")
+      .bind(user.email, ep, k.p256dh, k.auth, ua, now, tok ? await sha256(tok) : null, seen, seen).run();
+    // at most 10 devices per person: the oldest go
+    await env.DB.prepare("DELETE FROM push_subs WHERE user_email = ? AND id NOT IN (SELECT id FROM push_subs WHERE user_email = ? ORDER BY id DESC LIMIT 10)").bind(user.email, user.email).run();
+    return json({ok: true, ...(await view(ep))});
+  }
+  if (path === "/api/push/unsubscribe") { await env.DB.prepare("DELETE FROM push_subs WHERE endpoint = ? AND user_email = ?").bind(String(b.endpoint || ""), user.email).run(); return json({ok: true, ...(await view(""))}); }
+  if (path === "/api/notifications/prefs") {
+    const me = await env.DB.prepare("SELECT notify FROM users WHERE email = ?").bind(user.email).first(), p = jparse(me && me.notify, {}), cur = p && typeof p === "object" && !Array.isArray(p) ? p : {};
+    for (const k of kinds) if (b.kinds && typeof b.kinds[k] === "boolean") cur[k] = b.kinds[k];
+    await env.DB.prepare("UPDATE users SET notify = ? WHERE email = ?").bind(JSON.stringify(cur), user.email).run();
+    return json({ok: true, ...(await view(b.endpoint))});
+  }
+  if (path === "/api/notifications/test") {
+    if (!env.VAPID_PRIVATE_KEY) return json({error: "Notifications are not set up on the server yet."}, 503);
+    if (!(await env.DB.prepare("SELECT 1 FROM push_subs WHERE user_email = ?").bind(user.email).first())) return json({error: "Turn on notifications on this device first."}, 409);
+    await env.DB.prepare("INSERT INTO notices (user_email, kind, title, body, url, tag, created) VALUES (?, 'test', ?, ?, ?, 'test', ?)").bind(user.email, "Notifications are on", "This is a test notification from Zuna Guest House.", user.admin && b.admin ? "/admin" : "/", now).run();
+    noticeSeq++; const r = await pushFlush(env, user.email);
+    return json({ok: true, sent: r.sent});
+  }
+  if (path === "/api/notifications/read") { await env.DB.prepare("UPDATE notices SET read_at = COALESCE(read_at, ?) WHERE id = ? AND user_email = ?").bind(now, +b.id || 0, user.email).run(); return json({ok: true}); }
+  return json({error: "Not found."}, 404);
+}
+
 // ---- branded error pages ----
 const ERR_ICON = {
   404: '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>',
@@ -1998,7 +2176,7 @@ const WORKER = {
     if (event && event.cron === "* * * * *") { ctx.waitUntil(autoGhMail(env).catch((e) => console.error("auto mail", e && e.message))); return; }
     if (!event || event.cron !== "30 2 * * *") ctx.waitUntil(syncAll(env, "full").catch(() => null).then(() => autoGhMail(env)).catch((e) => console.error("auto mail", e && e.message)));
     if (event && event.cron && event.cron !== "30 2 * * *") return;
-    ctx.waitUntil(docReminders(env)); ctx.waitUntil(backupNow(env, "nightly").catch(() => null));
+    ctx.waitUntil(docReminders(env)); ctx.waitUntil(dailyNotices(env).catch((e) => console.error("daily notices", e && e.message))); ctx.waitUntil(backupNow(env, "nightly").catch(() => null));
     ctx.waitUntil(env.DB.prepare("DELETE FROM audit WHERE at < ?").bind(new Date(Date.now() - 3 * 365 * 864e5).toISOString()).run().catch(() => null)); },
   async fetch(request, env, ctx) {
     const path0 = new URL(request.url).pathname, body0 = await auditBody(request, path0);
@@ -2021,6 +2199,7 @@ async function handle(request, env) {
     if (env.PRIMARY_HOST && url.hostname !== env.PRIMARY_HOST && url.hostname.endsWith("zuna.ai") && (request.method === "GET" || request.method === "HEAD"))
       return new Response(null, {status: 301, headers: {location: "https://" + env.PRIMARY_HOST + url.pathname + url.search, ...SEC}});
     const path = url.pathname.replace(/\/+$/, "") || "/";
+    if (request.method === "GET" || request.method === "HEAD") { const st = pwaStatic(path); if (st) return st; }   // app manifest, icons, service worker, offline page
     const API = {"/api/login": login, "/api/forgot": forgot, "/api/reset": resetPassword, "/api/vouchers": vouchers};
     if (API[path] && request.method === "POST") {
       const origin = request.headers.get("origin");
@@ -2030,7 +2209,8 @@ async function handle(request, env) {
     }
     if (path === "/logout") {
       const tok = getCookie(request, COOKIE);
-      if (tok && /^[a-f0-9]{64}$/.test(tok)) await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await sha256(tok)).run();
+      if (tok && /^[a-f0-9]{64}$/.test(tok)) { const th = await sha256(tok); await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(th).run();
+        await env.DB.prepare("DELETE FROM push_subs WHERE session = ?").bind(th).run().catch(() => null); }   // this device stops getting this person's notifications
       return redirect("/", {"set-cookie": COOKIE + "=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"});
     }
     if (path === LEGACY_PATH || path === "/login") return redirect("/");
@@ -2070,6 +2250,18 @@ async function handle(request, env) {
       const cid = u.admin ? +b.client_id : u.client_id;
       if (!cid) return json({error: "No client."}, 400);
       return txVoucher(env, cid, b.code);
+    }
+    if (path === "/api/notifications/pending" && request.method === "GET") {   // the service worker, after a push
+      const u = await currentUser(request, env);
+      return u ? pushApi(request, env, u, path) : json({error: "Your session has expired."}, 403);
+    }
+    if ((path.startsWith("/api/push/") || path.startsWith("/api/notifications/")) && request.method === "POST") {   // notification settings of the signed-in user
+      const origin = request.headers.get("origin");
+      if (origin && origin !== url.origin) return json({error: "Bad origin."}, 403);
+      if (!(request.headers.get("content-type") || "").toLowerCase().startsWith("application/json")) return json({error: "Bad request."}, 415);
+      const u = await currentUser(request, env);
+      if (!u) return json({error: "Your session has expired."}, 403);
+      return pushApi(request, env, u, path);
     }
     if (path.startsWith("/api/manage/") && request.method === "POST") {
       const origin = request.headers.get("origin");

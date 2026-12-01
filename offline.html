@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<script>try{if(localStorage.getItem('zp.theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#12005A">
+<title>Offline · Zuna Stays</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:"Segoe UI","Segoe UI Variable",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif;background:#f4f2fb;color:#12005A;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:calc(24px + env(safe-area-inset-top,0px)) 16px calc(24px + env(safe-area-inset-bottom,0px));-webkit-font-smoothing:antialiased}
+.card{width:100%;max-width:400px;background:#fff;border-radius:24px;box-shadow:0 18px 40px -18px rgba(18,0,90,.35),0 0 0 1px #e6e2f6;padding:32px 28px;text-align:center}
+.logo{display:inline-flex;background:#fff;border-radius:10px;padding:6px 10px}
+.logo img{height:28px;width:auto;display:block}
+.ic{margin:22px auto 0;width:64px;height:64px;border-radius:50%;background:#e6faf3;display:grid;place-items:center;color:#00a874}
+.ic svg{width:30px;height:30px}
+h1{margin:18px 0 0;font-size:22px;letter-spacing:-.01em}
+p{margin:10px 0 0;font-size:15px;line-height:1.5;color:#5d5887}
+button{margin-top:24px;width:100%;min-height:46px;border:0;border-radius:14px;background:#12005A;color:#fff;font:inherit;font-size:15px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+button:hover{background:#200b66}
+button:focus-visible{outline:none;box-shadow:0 0 0 3px #02C988}
+button svg{width:18px;height:18px}
+button[disabled]{opacity:.7;cursor:progress}
+.st{margin-top:12px;font-size:13px;min-height:18px;color:#5d5887}
+.bar{position:fixed;top:0;left:0;right:0;height:4px;background:#02C988}
+html.dark body{background:#0b0630;color:#eeeaff}
+html.dark .card{background:#150c45;box-shadow:0 18px 40px -18px rgba(0,0,0,.6),0 0 0 1px #2a2066}
+html.dark p,html.dark .st{color:#b9b0e0}
+html.dark .ic{background:rgba(2,201,136,.14);color:#4fd9aa}
+html.dark button{background:#02C988;color:#0b0033}
+</style>
+</head>
+<body>
+<div class="bar"></div>
+<main class="card" role="main">
+  <span class="logo"><img src="__ZUNA__" alt="Zuna"></span>
+  <div class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M8.5 16.43a5 5 0 0 1 7 0"/><path d="M5 12.86a10 10 0 0 1 5.17-2.69"/><path d="M19 12.86a10 10 0 0 0-2-1.43"/><path d="M2 8.82a15 15 0 0 1 4.18-2.65"/><path d="M22 8.82a15 15 0 0 0-11.29-3.76"/><path d="m2 2 20 20"/></svg></div>
+  <h1>You're offline</h1>
+  <p>This device isn't connected to the internet, so the guest house portal can't load right now. Check your Wi-Fi or mobile data, then try again.</p>
+  <button type="button" id="retry"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>Retry</button>
+  <p class="st" id="st" role="status" aria-live="polite"></p>
+</main>
+<script>
+(function(){var b=document.getElementById('retry'),st=document.getElementById('st');
+function go(){b.disabled=true;st.textContent='Trying again…';location.reload();setTimeout(function(){b.disabled=false;st.textContent=navigator.onLine?'':'Still offline.'},4000)}
+b.onclick=go;window.addEventListener('online',go)})();
+</script>
+</body>
+</html>

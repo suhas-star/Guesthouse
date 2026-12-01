@@ -1994,6 +1994,8 @@ const WORKER = {
   // every 15 minutes: live hotel sync (new, changed and cancelled bookings of the last months); 02:30 UTC: nightly jobs
   async scheduled(event, env, ctx) {
     // then the automatic guest house emails, whether or not the sync worked
+    // every minute: automatic guest house emails, so a stay recorded on the platform is emailed within a minute
+    if (event && event.cron === "* * * * *") { ctx.waitUntil(autoGhMail(env).catch((e) => console.error("auto mail", e && e.message))); return; }
     if (!event || event.cron !== "30 2 * * *") ctx.waitUntil(syncAll(env, "full").catch(() => null).then(() => autoGhMail(env)).catch((e) => console.error("auto mail", e && e.message)));
     if (event && event.cron && event.cron !== "30 2 * * *") return;
     ctx.waitUntil(docReminders(env)); ctx.waitUntil(backupNow(env, "nightly").catch(() => null));

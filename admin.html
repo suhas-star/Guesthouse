@@ -54,12 +54,16 @@ html.dark .sw{background:#3a2c8a}html.dark #acctMenu{background:#150c45;color:#e
   </div>
 </header>
 
-<div id="layout" class="max-w-7xl mx-auto px-4 sm:px-6 py-6 grid gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
-  <!-- clients -->
-  <aside id="aside" class="space-y-3">
-    <div class="flex items-center justify-between"><h2 class="text-sm font-bold">Clients</h2><button id="newClient" class="btn-primary !py-1.5 !px-3 text-xs"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>New client</button></div>
-    <div id="clients" class="space-y-2"></div>
-    <div id="sysNav" class="pt-3 mt-1 border-t border-zuna-100 space-y-1.5"></div>
+<div id="layout" class="max-w-7xl mx-auto px-4 sm:px-6 py-4 lg:py-6 grid gap-4 lg:gap-6 lg:grid-cols-[248px_minmax(0,1fr)]">
+  <!-- phones: current client + section, opens the menu -->
+  <div id="aBar" class="abar lg:hidden"></div>
+  <div id="aScrim" class="hidden fixed inset-0 z-50 bg-zuna-900/40 backdrop-blur-[2px] lg:hidden"></div>
+  <!-- side navigation: client switcher, the client's sections, System -->
+  <aside id="aside" class="adm-side" aria-label="Admin menu">
+    <div class="flex items-center justify-between lg:hidden"><p class="text-sm font-bold">Admin menu</p><button id="aClose" type="button" class="iconbtn" aria-label="Close menu"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+    <div id="clientSw" class="relative"></div>
+    <nav id="secNav" class="space-y-0.5" aria-label="Client sections"></nav>
+    <nav id="sysNav" class="pt-3 border-t border-zuna-100 space-y-0.5" aria-label="System"></nav>
   </aside>
 
   <!-- client detail -->
@@ -89,10 +93,10 @@ const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) 
 const icon = (name, cls = 'w-4 h-4') => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', '2'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round'); s.setAttribute('class', cls); s.setAttribute('aria-hidden', 'true'); s.innerHTML = ICONS[name] || ''; return s; };
 // element with a leading icon
 const ib = (tag, cls, text, ic, icls) => { const e = h(tag, cls); e.classList.add('inline-flex', 'items-center', 'gap-1.5'); e.appendChild(icon(ic, icls || 'w-3.5 h-3.5 shrink-0')); e.appendChild(document.createTextNode(text)); return e; };
-let S = {clients: []}, cur = null, tab = 'gh';
+let S = {clients: []}, cur = null, tab = 'overview', FLASH = null;
 // client admins get the same page with only their own users (/manage)
 const CLIENT_MODE = ME.mode === 'client', API = CLIENT_MODE ? '/api/manage/' : '/api/admin/';
-if (CLIENT_MODE) { tab = 'users'; document.title = 'Users & access · Zuna Stays'; $('#aside').remove(); $('#layout').classList.remove('lg:grid-cols-[260px_minmax(0,1fr)]'); $('#layout').classList.replace('max-w-7xl', 'max-w-5xl');
+if (CLIENT_MODE) { tab = 'users'; document.title = 'Users & access · Zuna Stays'; ['#aside', '#aBar', '#aScrim'].forEach((s) => $(s).remove()); $('#layout').classList.remove('lg:grid-cols-[248px_minmax(0,1fr)]'); $('#layout').classList.replace('max-w-7xl', 'max-w-5xl');
   $('#hdTitle').textContent = 'Users & access'; $('#meRole').textContent = 'Client admin'; }
 { const nm = (ME.name || ME.email.split('@')[0]).trim(); $('#me').textContent = $('#me2').textContent = ME.email; $('#meName').textContent = $('#meName2').textContent = nm;
   $('#meAv').textContent = nm.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
@@ -129,9 +133,10 @@ const progressRow = (name) => { const r = h('div', 'rounded-lg bg-white ring-1 r
     done: (ok, msg) => { fill.style.width = '100%'; fill.classList.replace('bg-mint-500', ok ? 'bg-mint-500' : 'bg-rose-500'); pct.textContent = ok ? 'Done' : (msg || 'Failed'); pct.className = 'tabular-nums font-semibold ' + (ok ? 'text-mint-700' : 'text-rose-600'); }}; };
 const load = async (keep) => { S = await api('state'); if (!keep || !S.clients.find((c) => c.id === cur)) cur = (S.clients[0] || {}).id || null; render(); };
 const C = () => S.clients.find((c) => c.id === cur);
-const modal = (title, body) => { if ($('#modal').classList.contains('hidden')) modal.from = document.activeElement; $('#mTitle').textContent = title; $('#mBody').replaceChildren(body); $('#modal').classList.remove('hidden'); document.body.style.overflow = 'hidden';
+const modal = (title, body) => { clearTimeout(closeModal.t); $('#modal').classList.remove('m-out'); if ($('#modal').classList.contains('hidden')) modal.from = document.activeElement; $('#mTitle').textContent = title; $('#mBody').replaceChildren(body); $('#modal').classList.remove('hidden'); document.body.style.overflow = 'hidden';
   const first = $('#mBody').querySelector('input:not([type=hidden]):not(.sr-only), textarea, button, [href]'); setTimeout(() => (first || $('#mClose')).focus({preventScroll: true}), 30); };
-const closeModal = () => { if ($('#modal').classList.contains('hidden')) return; $('#modal').classList.add('hidden'); document.body.style.overflow = ''; if (modal.from && modal.from.isConnected) modal.from.focus(); };
+const closeModal = () => { const M = $('#modal'); if (M.classList.contains('hidden') || M.classList.contains('m-out')) return; const fin = () => { M.classList.remove('m-out'); M.classList.add('hidden'); };
+  if (ZUI.calm()) fin(); else { M.classList.add('m-out'); closeModal.t = setTimeout(fin, 150); } document.body.style.overflow = ''; if (modal.from && modal.from.isConnected) modal.from.focus(); };
 // keep Tab inside the open dialog
 document.addEventListener('keydown', (e) => { if (e.key !== 'Tab' || $('#modal').classList.contains('hidden') || document.querySelector('.zc-ov')) return; const f = [...$('#modal').querySelectorAll('button, [href], input:not([type=hidden]), select, textarea, [tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled && x.offsetParent !== null && !x.classList.contains('zd-hide')); if (!f.length) return; const a = f[0], z = f[f.length - 1]; if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); } });
 ZUI.auto(document.body); ZUI.clickables(document.body); $('#mClose').onclick = closeModal; document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
@@ -193,12 +198,47 @@ const photon = async (q, extra) => { if (q.length < 3) return []; const r = awai
 // ---------- render ----------
 // ---------- System: audit log + backups (Zuna team) ----------
 let SYS = null; const AU = {kind: '', q: '', client: '', from: '', to: '', rows: null, more: false, open: null};
+const SECS = [['overview', 'Overview', 'layout-dashboard'], ['gh', 'Guest houses', 'building-2'], ['bookings', 'Bookings', 'calendar-days'], ['tx', 'Hotel reports', 'file-spreadsheet'], ['rates', 'Rates & blocks', 'indian-rupee'], ['users', 'Users', 'users'], ['settings', 'Client settings', 'sliders-horizontal']];
+const secName = (k) => (SECS.find((x) => x[0] === k) || [, ''])[1];
+// phones: the side menu slides in over the page
+const sideOpen = (on) => { const a = $('#aside'); if (!a || CLIENT_MODE) return; a.classList.toggle('open', on); $('#aScrim').classList.toggle('hidden', !on); const m = $('#aMenu'); if (m) m.setAttribute('aria-expanded', on ? 'true' : 'false');
+  if (on) setTimeout(() => (a.querySelector('[data-on]') || a.querySelector('button')).focus({preventScroll: true}), 60); else if (m && a.contains(document.activeElement)) m.focus({preventScroll: true}); };
+const pick = (fn) => { fn(); sideOpen(false); render(); window.scrollTo({top: 0}); $('#detail').focus({preventScroll: true}); };
 const sysNav = () => { const n = $('#sysNav'); if (!n) return; n.replaceChildren(); if (CLIENT_MODE) { n.classList.add('hidden'); return; }
-  n.appendChild(h('p', 'text-[11px] font-bold uppercase tracking-wider text-zuna-400 px-1 pb-1', 'System'));
+  n.appendChild(h('p', 'anav-h', 'System'));
   [['audit', 'Audit log', 'scroll-text', 'Who changed what, and every sign-in'], ['backups', 'Backups', 'database-backup', 'Nightly copy of all data']].forEach(([k, l, ic, sub]) => {
-    const b = h('button', 'w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ' + (SYS === k ? 'bg-zuna-900 text-white' : 'hover:bg-white')); b.type = 'button';
-    b.appendChild(icon(ic, 'w-4 h-4 shrink-0 ' + (SYS === k ? 'text-mint-300' : 'text-zuna-400'))); const t = h('div', 'min-w-0'); t.append(h('p', 'text-sm font-semibold', l), h('p', 'text-[11px] truncate ' + (SYS === k ? 'text-white/60' : 'text-zuna-500'), sub)); b.appendChild(t);
-    b.onclick = () => { SYS = k; render(); $('#detail').focus({preventScroll: true}); }; n.appendChild(b); }); };
+    const b = h('button', 'anav'); b.type = 'button'; b.title = sub; b.append(icon(ic), h('span', null, l)); if (SYS === k) { b.dataset.on = ''; b.setAttribute('aria-current', 'page'); }
+    b.onclick = () => pick(() => { SYS = k; }); n.appendChild(b); }); };
+// the selected client's sections
+const secNav = () => { const n = $('#secNav'); if (!n) return; n.replaceChildren(); const c = C(); if (!c || CLIENT_MODE) return;
+  n.appendChild(h('p', 'anav-h', 'Manage')); const held = OV[c.id] ? OV[c.id].held : 0;
+  SECS.forEach(([k, l, ic]) => { const b = h('button', 'anav'); b.type = 'button'; b.append(icon(ic), h('span', null, l)); if (!SYS && tab === k) { b.dataset.on = ''; b.setAttribute('aria-current', 'page'); }
+    if (k === 'tx' && held) { const bd = h('span', 'anav-n', String(held)); bd.title = held + (held === 1 ? ' possible duplicate' : ' possible duplicates') + ' awaiting review'; b.setAttribute('aria-label', l + ', ' + bd.title); b.appendChild(bd); }
+    b.onclick = () => pick(() => { tab = k; SYS = null; }); n.appendChild(b); }); };
+// client switcher: the current client, a list of all clients and New client
+const cLogo = (x, sz) => { const lg = h('span', 'logo-box ' + sz + ' rounded-lg bg-white ring-1 ring-zuna-100 grid place-items-center overflow-hidden shrink-0'); if (x.logo) { const i = h('img', 'max-h-6 max-w-[2.5rem] object-contain'); i.src = x.logo; i.alt = ''; lg.appendChild(i); } else lg.appendChild(h('span', 'text-[11px] font-bold text-zuna-400', x.name.slice(0, 3).toUpperCase())); return lg; };
+const cMeta = (x) => x.guesthouses.length + (x.guesthouses.length === 1 ? ' guest house · ' : ' guest houses · ') + x.users.length + (x.users.length === 1 ? ' user' : ' users') + (x.active ? '' : ' · inactive');
+const clientSw = () => { const box = $('#clientSw'); if (!box) return; box.replaceChildren(); const c = C();
+  const b = h('button', 'csw'); b.type = 'button'; b.setAttribute('aria-haspopup', 'listbox'); b.setAttribute('aria-expanded', 'false'); b.setAttribute('aria-label', c ? 'Client: ' + c.name + '. Switch client' : 'Choose a client');
+  if (c) { b.appendChild(cLogo(c, 'w-11 h-9')); const m = h('div', 'min-w-0 flex-1'); m.append(h('p', 'text-[10px] font-bold uppercase tracking-wider text-zuna-400', 'Client'), h('p', 'font-bold text-sm truncate', c.name), h('p', 'text-[11px] text-zuna-500 truncate', cMeta(c))); b.appendChild(m); }
+  else b.appendChild(h('span', 'flex-1 text-sm font-semibold text-zuna-500', 'No clients yet'));
+  b.appendChild(icon('chevrons-up-down', 'w-4 h-4 text-zuna-400 shrink-0')); box.appendChild(b);
+  let pop = null; const out = (e) => { if (!box.contains(e.target)) close(); };
+  const close = () => { if (!pop) return; pop.remove(); pop = null; b.setAttribute('aria-expanded', 'false'); document.removeEventListener('mousedown', out, true); };
+  b.onclick = () => { if (pop) return close(); pop = h('div', 'csw-pop'); pop.setAttribute('role', 'listbox'); pop.setAttribute('aria-label', 'Clients');
+    S.clients.forEach((x) => { const o = h('button', 'csw-opt'); o.type = 'button'; o.setAttribute('role', 'option'); o.setAttribute('aria-selected', x.id === cur ? 'true' : 'false'); o.appendChild(cLogo(x, 'w-9 h-7'));
+      const m = h('div', 'min-w-0 flex-1'); m.append(h('p', 'text-sm truncate', x.name), h('p', 'text-[11px] text-zuna-500 truncate', cMeta(x))); o.appendChild(m); if (x.id === cur) o.appendChild(icon('check', 'w-4 h-4 text-mint-600 shrink-0'));
+      o.onclick = () => { close(); pick(() => { if (cur !== x.id) { cur = x.id; if (tab === 'settings' || tab === 'rates') tab = 'overview'; } SYS = null; }); }; pop.appendChild(o); });
+    const nw = ib('button', 'btn w-full justify-center mt-1.5', 'New client', 'plus'); nw.type = 'button'; nw.onclick = () => { close(); sideOpen(false); newClient(); }; pop.appendChild(nw);
+    box.appendChild(pop); b.setAttribute('aria-expanded', 'true'); document.addEventListener('mousedown', out, true); (pop.querySelector('[aria-selected=true]') || pop.firstChild).focus(); };
+  box.onkeydown = (e) => { if (!pop) return; if (e.key === 'Escape') { e.stopPropagation(); close(); b.focus(); } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const os = [...pop.querySelectorAll('button')], i = os.indexOf(document.activeElement); os[(i + (e.key === 'ArrowDown' ? 1 : os.length - 1)) % os.length].focus(); } }; };
+// phones: one bar with the client and the section; tap to open the menu
+const mobileBar = () => { const m = $('#aBar'); if (!m) return; m.replaceChildren(); const c = C();
+  const b = h('button', 'w-full card flex items-center gap-3 px-3 py-2.5 text-left shadow-md'); b.type = 'button'; b.id = 'aMenu'; b.setAttribute('aria-controls', 'aside'); b.setAttribute('aria-expanded', 'false');
+  const ic = h('span', 'grid place-items-center w-9 h-9 rounded-lg bg-zuna-900 text-mint-400 shrink-0'); ic.appendChild(icon('menu', 'w-4 h-4'));
+  const t = h('div', 'min-w-0 flex-1'); t.append(h('p', 'text-[11px] font-semibold text-zuna-500 truncate', SYS ? 'System' : c ? c.name : 'Admin console'), h('p', 'text-sm font-bold truncate', SYS ? (SYS === 'audit' ? 'Audit log' : 'Backups') : c ? secName(tab) : 'No clients yet'));
+  b.append(ic, t, h('span', 'text-xs font-semibold text-mint-700', 'Menu')); b.onclick = () => sideOpen(true); m.appendChild(b); };
+if ($('#aScrim')) { $('#aScrim').onclick = () => sideOpen(false); $('#aClose').onclick = () => sideOpen(false); document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#aside').classList.contains('open') && !document.querySelector('.csw-pop')) sideOpen(false); }); addEventListener('resize', () => { if (innerWidth >= 1024) sideOpen(false); }); }
 const renderSys = (D) => (SYS === 'audit' ? renderAudit : renderBackups)(D);
 const istTime = (iso) => { try { return new Date(iso).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit'}); } catch (e) { return iso; } };
 const kb = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
@@ -223,8 +263,8 @@ const renderAudit = (D) => {
   const body = h('div'); card.appendChild(body);
   const params = () => ({kind: AU.kind, q: AU.q, client_id: AU.client ? +AU.client : undefined, from: AU.from || undefined, to: AU.to || undefined});
   const paint = () => { body.replaceChildren();
-    if (!AU.rows) { for (let i = 0; i < 6; i++) body.appendChild(h('div', 'chart-skel h-12 mx-4 my-2 rounded-lg')); return; }
-    if (!AU.rows.length) { body.appendChild(h('p', 'px-5 py-12 text-center text-sm text-zuna-500', 'Nothing recorded for these filters yet.')); return; }
+    if (!AU.rows) { body.appendChild(ZUI.skel('rows', 8)); return; }
+    if (!AU.rows.length) { const any = AU.kind || AU.q || AU.client || AU.from || AU.to; body.appendChild(ZUI.empty({art: 'search', title: any ? 'No audit entries for these filters' : 'Nothing recorded yet', text: any ? 'Try another kind, client or date range.' : 'Changes and sign-ins show here as they happen.', action: any ? {label: 'Clear filters', onClick: () => { Object.assign(AU, {kind: '', q: '', client: '', from: '', to: '', rows: null}); render(); }} : null})); return; }
     const sc = h('div', 'overflow-x-auto'); const t = h('table', 'w-full text-sm'); const hd = h('thead'); const hr = h('tr', 'text-left text-xs font-semibold text-zuna-500');
     ['When', 'Who', 'Action', 'About', 'Client', ''].forEach((x) => { const e = h('th', 'px-4 py-2.5 whitespace-nowrap border-b border-zuna-100', x); e.scope = 'col'; hr.appendChild(e); }); hd.appendChild(hr); t.appendChild(hd);
     const tb = h('tbody', 'divide-y divide-zuna-50');
@@ -249,7 +289,7 @@ const renderAudit = (D) => {
 const renderBackups = (D) => {
   const top = h('div', 'flex flex-wrap items-end gap-3 mb-4'); const tt = h('div'); tt.append(h('h1', 'text-xl font-bold', 'Backups'), h('p', 'text-sm text-zuna-500', 'A full copy of the portal data is made every night at 8:00 AM IST and kept for 30 days.')); top.appendChild(tt);
   const now = ib('button', 'ml-auto btn-primary', 'Back up now', 'database-backup'); top.appendChild(now); D.appendChild(top);
-  const card = h('div', 'card overflow-hidden'); D.appendChild(card); card.appendChild(h('div', 'chart-skel h-40 m-4 rounded-xl'));
+  const card = h('div', 'card overflow-hidden'); D.appendChild(card); card.appendChild(ZUI.skel('rows', 4));
   const info = h('div', 'card p-4 mt-4 text-sm text-zuna-600 space-y-1.5'); info.appendChild(ib('p', 'font-bold text-zuna-900', 'What a backup contains', 'info', 'w-4 h-4 text-mint-600'));
   info.appendChild(h('p', '', 'Every client, guest house, room type, rate, blackout date, booking, trip, guest, user (without passwords), hotel report, document, photo and the audit log, as one compressed JSON file. Sign-in sessions are not included.'));
   info.appendChild(h('p', '', 'Keep a downloaded copy somewhere safe, such as Google Drive. To restore data from a backup, contact the Zuna tech team with the file and the date to go back to.')); D.appendChild(info);
@@ -278,22 +318,15 @@ const renderBackups = (D) => {
 const render = () => {
   if (CLIENT_MODE) { const c = S.clients[0]; if (c) { $('#hdSub').textContent = c.name + ' · Guest House Management'; const a = $('#hdLogo');
       if (c.logo && !a.dataset.client) { a.dataset.client = '1'; const im = a.querySelector('img'); im.src = c.logo; im.alt = c.name + ' · go to dashboard'; im.className = 'h-6 max-w-[120px] object-contain'; } } }
-  const L = $('#clients') || h('div'); L.replaceChildren();
-  if (!S.clients.length) L.appendChild(h('p', 'text-sm text-zuna-500', 'No clients yet.'));
-  S.clients.forEach((c) => { const b = h('button', 'w-full card press p-3 flex items-center gap-3 text-left hover:shadow-md ' + (c.id === cur ? '!ring-2 !ring-mint-500' : ''));
-    const lg = h('span', 'logo-box w-12 h-9 rounded-lg bg-white ring-1 ring-zuna-100 grid place-items-center overflow-hidden shrink-0'); if (c.logo) { const i = h('img', 'max-h-6 max-w-10 object-contain'); i.src = c.logo; lg.appendChild(i); } else lg.appendChild(h('span', 'text-xs font-bold text-zuna-400', c.name.slice(0, 3).toUpperCase()));
-    const m = h('div', 'min-w-0'); m.appendChild(h('p', 'font-semibold text-sm truncate', c.name)); m.appendChild(h('p', 'text-xs text-zuna-500', c.guesthouses.length + ' guest houses · ' + c.users.length + ' users' + (c.active ? '' : ' · inactive')));
-    b.append(lg, m); b.onclick = () => { cur = c.id; SYS = null; render(); }; L.appendChild(b); });
-  sysNav();
-  const D = $('#detail'); D.replaceChildren(); if (SYS && !CLIENT_MODE) { renderSys(D); return; } const c = C();
-  const vk = cur + ':' + tab; if (render.vk !== vk) { render.vk = vk; D.classList.remove('anim-in'); void D.offsetWidth; D.classList.add('anim-in'); }
-  if (!c) { D.appendChild(h('div', 'card p-10 text-center text-sm text-zuna-500', 'Create your first client to get started.')); return; }
-  const top = h('div', 'flex flex-wrap items-center gap-3 mb-4');
-  top.appendChild(h('h1', 'text-xl font-bold', c.name));
-  const tabs = h('div', 'ml-auto tabstrip gap-1 rounded-xl bg-white ring-1 ring-zuna-100 p-1');
-  (CLIENT_MODE ? [] : [['gh', 'Guest houses', 'building-2'], ['bookings', 'Bookings', 'calendar-days'], ['tx', 'Hotel reports', 'file-spreadsheet'], ['rates', 'Rates & blocks', 'indian-rupee'], ['users', 'Users', 'users'], ['settings', 'Client settings', 'sliders-horizontal']]).forEach(([k, l, ic]) => { const b = ib('button', 'tab rounded-lg px-3 py-1.5 text-xs font-semibold text-zuna-600 transition-colors hover:text-zuna-900', l, ic); if (tab === k) b.dataset.on = ''; b.onclick = () => { tab = k; render(); }; tabs.appendChild(b); });
-  if (!CLIENT_MODE) top.appendChild(tabs); D.appendChild(top); { const on = tabs.querySelector('[data-on]'); if (on && tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft += on.getBoundingClientRect().left - tabs.getBoundingClientRect().left - (tabs.clientWidth - on.offsetWidth) / 2; }
-  ({gh: renderGH, bookings: renderBookings, tx: renderTx, rates: renderRates, users: renderUsers, settings: renderSettings})[tab](D, c);
+  clientSw(); secNav(); sysNav(); mobileBar();
+  const D = $('#detail'); D.replaceChildren(); const c = C();
+  const vk = SYS && !CLIENT_MODE ? 'sys:' + SYS : cur + ':' + tab; if (render.vk !== vk) { render.vk = vk; ZUI.enter(D); }   // a quick fade-and-lift when the section changes
+  if (SYS && !CLIENT_MODE) { renderSys(D); return; }
+  if (!c) { const e = ZUI.empty({art: 'hotel', title: 'No clients yet', text: 'Create your first client to add guest houses, users and hotel reports.', action: CLIENT_MODE ? null : {label: 'New client', onClick: () => newClient()}}); const w = h('div', 'card'); w.appendChild(e); D.appendChild(w); return; }
+  const top = h('div', 'flex flex-wrap items-end gap-x-3 gap-y-1 mb-4'); const tt = h('div', 'min-w-0');
+  if (CLIENT_MODE) tt.appendChild(h('h1', 'text-xl font-bold', c.name)); else tt.append(h('h1', 'text-xl font-bold', secName(tab)), h('p', 'text-sm text-zuna-500 truncate', c.name + (c.active ? '' : ' · inactive')));
+  top.appendChild(tt); D.appendChild(top);
+  ({overview: renderOverview, gh: renderGH, bookings: renderBookings, tx: renderTx, rates: renderRates, users: renderUsers, settings: renderSettings})[tab](D, c);
 };
 
 // ---------- Rates & blocks (Zuna admin only): guest house rates with tax and service charge, and blackout dates ----------
@@ -451,8 +484,12 @@ const rateForm = (c, g, r) => { const types = g.room_types || [], f = h('div', '
     if (nil) ln('Basic fare', 'Nil', true); else { const s1 = +fa.value || 0, d1 = +fd.value || 0, x1 = +fx.value || 0; ln('Single', s1 ? wt(s1) : '—', true); ln('Double', d1 ? wt(d1) : s1 ? 'same as single' : '—'); if (x1) ln('Extra bed', wt(x1)); }
     pv.appendChild(h('p', 'text-xs text-zuna-500 mt-1.5', 'Plus ' + c.name + "'s service charge " + money(c.svc_fee || 0) + ' + 18% GST, once per booking.')); };
   [fa, fd, fx].forEach((x) => x.addEventListener('input', paint)); nilSw.input.addEventListener('change', paint); paint();
+  const vv = ZUI.validate([[dp.from, (v) => v ? '' : 'Choose the first night.'], [dp.to, (v) => !v ? 'Choose the last night.' : dp.from.value && v < dp.from.value ? 'The last night must be on or after the first night.' : ''],
+    [fa, (v) => nilSw.input.checked ? '' : !v ? 'Enter the single rate, or switch on Nil fare.' : ZUI.V.num(1, 1000000, 'The single rate')(v)],
+    [fd, (v) => nilSw.input.checked ? '' : ZUI.V.num(0, 1000000, 'The double rate')(v)], [fx, (v) => nilSw.input.checked ? '' : ZUI.V.num(0, 1000000, 'The extra bed rate')(v)]]);
+  nilSw.input.addEventListener('change', () => vv.refresh());
   const save = ib('button', 'btn-primary w-full justify-center', r ? 'Save rate' : 'Add rate', 'check'); f.appendChild(h('div', 'mfoot')).appendChild(save);
-  save.onclick = async () => { save.disabled = true; try { await api('rate', {gh_id: g.id, id: r ? r.id : undefined, room_type_id: +ap.value, plans: [...chosen], from: dp.from.value, to: dp.to.value, nil: nilSw.input.checked, fare: +fa.value || 0, fare_double: +fd.value || 0, extra_bed: +fx.value || 0, note: nt.value}); closeModal(); toast(r ? 'Rate saved' : chosen.size > 1 ? chosen.size + ' rates added (' + [...chosen].join(', ') + ')' : 'Rate added'); load(true); } catch (er) { toast(er.message, true); save.disabled = false; } };
+  save.onclick = async () => { if (!vv.check()) return; save.disabled = true; try { await api('rate', {gh_id: g.id, id: r ? r.id : undefined, room_type_id: +ap.value, plans: [...chosen], from: dp.from.value, to: dp.to.value, nil: nilSw.input.checked, fare: +fa.value || 0, fare_double: +fd.value || 0, extra_bed: +fx.value || 0, note: nt.value}); closeModal(); toast(r ? 'Rate saved' : chosen.size > 1 ? chosen.size + ' rates added (' + [...chosen].join(', ') + ')' : 'Rate added'); load(true); } catch (er) { toast(er.message, true); save.disabled = false; } };
   modal((r ? 'Edit rate · ' : 'Add rate · ') + g.property, f); };
 // bulk update: one rate / blackout / cancellation policy for several guest houses or room types at once
 const bulkForm = (c, kind0) => { let kind = kind0; const ghs = c.guesthouses, f = h('div', 'space-y-4');
@@ -536,6 +573,32 @@ const blockForm = (c, g, b) => { const f = h('div', 'space-y-4'), rooms = g.room
     save.disabled = true; try { await api('block', {gh_id: g.id, id: b ? b.id : undefined, rooms: sel2, from: dp.from.value, to: dp.to.value, reason: rs.value}); closeModal(); toast('Dates blocked'); load(true); } catch (er) { toast(er.message, true); save.disabled = false; } };
   modal((b ? 'Edit blocked dates · ' : 'Block dates · ') + g.property, f); };
 
+// ---------- Overview: today at a glance for the selected client; every tile opens the section it is about ----------
+const OV = {};
+const renderOverview = (D, c) => {
+  const grid = h('div', 'grid grid-cols-2 xl:grid-cols-4 gap-3'); D.appendChild(grid); const note = h('p', 'text-xs text-zuna-500 mt-3'); D.appendChild(note);
+  const to = (k, fn) => () => { if (fn) fn(); tab = k; SYS = null; render(); window.scrollTo({top: 0}); $('#detail').focus({preventScroll: true}); };
+  const stays = to('bookings', () => { BF.when = 'upcoming'; BF.q = ''; BF.gh = ''; if (BF.st) BF.st = {sort: {k: 'stay', dir: 1}, page: 1}; });
+  const names = (l) => l.length ? l.slice(0, 3).join(', ') + (l.length > 3 ? ' +' + (l.length - 3) + ' more' : '') : 'None';
+  const paint = (o) => { grid.replaceChildren();
+    const tile = (ic, tint, label, val, sub, [lnk, fn], warn) => { const b = h('button', 'card press ov-tile' + (warn ? ' !ring-amber-300' : '')); b.type = 'button';
+      const top = h('div', 'flex items-center justify-between gap-2'); top.appendChild(h('p', 'text-xs font-semibold text-zuna-500 leading-snug', label)); const i = h('span', 'grid place-items-center w-8 h-8 rounded-lg shrink-0 ' + tint); i.appendChild(icon(ic, 'w-4 h-4')); top.appendChild(i); b.appendChild(top);
+      b.appendChild(h('p', 'ov-n' + (warn ? ' text-amber-700' : ''), String(val))); b.appendChild(h('p', 'text-xs text-zuna-500 line-clamp-2 min-h-[2rem] break-words', sub));
+      const more = h('span', 'mt-auto inline-flex items-center gap-1 text-xs font-semibold text-mint-700'); more.append(document.createTextNode(lnk), icon('arrow-right', 'w-3.5 h-3.5')); b.appendChild(more);
+      b.setAttribute('aria-label', label + ': ' + val + '. ' + sub + '. ' + lnk); b.onclick = fn; grid.appendChild(b); };
+    const sy = o.sync, dc = o.docs, mon = new Date(o.hotel.month + '-01T00:00:00').toLocaleDateString('en-IN', {month: 'long', year: 'numeric'});
+    tile('log-in', 'bg-mint-50 text-mint-700', 'Check-ins today', o.checkins.count, names(o.checkins.names), ['View stays', stays]);
+    tile('log-out', 'bg-zuna-50 text-zuna-700', 'Check-outs today', o.checkouts.count, names(o.checkouts.names), ['View stays', stays]);
+    tile('moon', 'bg-zuna-900 text-mint-400', 'In house tonight', o.inhouse.count, o.inhouse.houses ? o.inhouse.rooms + ' of ' + o.inhouse.total_rooms + ' rooms occupied · ' + o.inhouse.houses + (o.inhouse.houses === 1 ? ' live guest house' : ' live guest houses') : 'No live guest houses yet', ['View stays', stays]);
+    tile('door-open', o.unassigned.count ? 'bg-amber-50 text-amber-600' : 'bg-zuna-50 text-zuna-600', 'Unassigned rooms', o.unassigned.count, o.unassigned.count ? 'Upcoming stays without a room · first on ' + fD(o.unassigned.next) : 'Every upcoming stay has a room', ['Assign rooms', stays], o.unassigned.count > 0);
+    tile('file-text', dc.expiring + dc.expired ? 'bg-amber-50 text-amber-600' : 'bg-zuna-50 text-zuna-600', 'Documents expiring in 30 days', dc.expiring, (dc.expired ? dc.expired + ' already expired · ' : '') + (dc.items[0] ? dc.items[0].title + ' · ' + dc.items[0].gh : 'All documents are in date'), ['Guest houses', to('gh')], dc.expiring + dc.expired > 0);
+    tile('hotel', 'bg-zuna-50 text-zuna-700', 'Hotel bookings this month', o.hotel.count, money(Math.round(o.hotel.net)) + ' net · ' + mon + (o.hotel.cancelled ? ' · ' + o.hotel.cancelled + ' cancelled' : ''), ['Hotel reports', to('tx')]);
+    tile('history', sy.last_error ? 'bg-rose-50 text-rose-600' : sy.ready ? 'bg-zuna-900 text-mint-400' : 'bg-zuna-50 text-zuna-500', 'Live sync', !sy.ready ? 'Off' : sy.last_error ? 'Error' : 'Live', !sy.ready ? 'Not set up for ' + c.name : sy.last_error ? sy.last_error : sy.last_ok ? 'Last sync ' + fDT(sy.last_ok) : 'Waiting for the first sync', ['Sync settings', to('tx')], !!sy.last_error);
+    tile('copy', o.held ? 'bg-amber-50 text-amber-600' : 'bg-zuna-50 text-zuna-600', 'Held possible duplicates', o.held, o.held ? 'Hidden from ' + c.name + ' until you keep or remove them' : 'Nothing waiting for review', ['Review', to('tx', () => { const st = TXS[c.id] = TXS[c.id] || {}; st.view = 'dup'; st.sst = {sort: {k: 'guest', dir: 1}, page: 1}; })], o.held > 0);
+    note.textContent = 'Today is ' + fD(o.today) + ' (India time). Hotel bookings count by booked date in ' + mon + '; held possible duplicates are left out of the count.'; };
+  if (OV[c.id]) paint(OV[c.id]); else grid.appendChild(ZUI.skel('tiles', 8));
+  api('overview', {client_id: c.id}).then((o) => { const first = !OV[c.id]; OV[c.id] = o; if (grid.isConnected) { paint(o); if (first) ZUI.stagger(grid); } secNav(); })
+    .catch((er) => { if (grid.isConnected) { grid.replaceChildren(); const w = h('div', 'card col-span-full'); w.appendChild(ZUI.empty({art: 'search', compact: true, title: 'The overview could not be loaded', text: er.message, action: {label: 'Try again', onClick: () => render()}})); grid.appendChild(w); } }); };
 const renderGH = (D, c) => {
   const bar = h('div', 'flex items-center gap-2 mb-3'); bar.appendChild(h('p', 'text-sm text-zuna-500', c.guesthouses.length + ' guest houses · ' + c.guesthouses.filter((g) => g.status === 'Live').length + ' live'));
   const add = ib('button', 'ml-auto btn-primary', 'Add guest house', 'plus'); add.onclick = () => editGH(c, null); bar.appendChild(add); D.appendChild(bar);
@@ -543,8 +606,8 @@ const renderGH = (D, c) => {
   if (due.length) { const w = h('div', 'card p-4 mb-3 ring-1 !ring-amber-200 bg-amber-50/40'); w.appendChild(ib('p', 'text-sm font-bold mb-2 text-amber-900', 'Documents needing renewal', 'triangle-alert', 'w-4 h-4 text-amber-600'));
     due.forEach(({g, d}) => { const r = h('button', 'w-full flex flex-wrap items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white'); r.appendChild(h('span', 'font-semibold', d.title)); r.appendChild(h('span', 'text-zuna-500', '· ' + g.property)); const ch = docChip(d); ch.classList.add('ml-auto'); r.appendChild(ch); r.onclick = () => editGH(c, g); w.appendChild(r); });
     D.appendChild(w); }
-  const g = h('div', 'grid gap-3 md:grid-cols-2');
-  c.guesthouses.forEach((x) => { const card = h('div', 'card lift press p-4 flex gap-3');
+  const g = h('div', 'grid grid-cols-1 gap-3 md:grid-cols-2');
+  c.guesthouses.forEach((x) => { const card = h('div', 'card lift press p-4 flex gap-3'); if (FLASH === 'gh:' + x.id) { FLASH = null; requestAnimationFrame(() => ZUI.flash(card)); }
     const th = h('div', 'w-20 h-20 rounded-xl bg-zuna-50 ring-1 ring-zuna-100 overflow-hidden shrink-0 grid place-items-center text-zuna-300 text-xs'); const i = h('img', 'w-full h-full object-cover'); i.src = x.photos && x.photos[0] ? x.photos[0].url : ZUI.art.gh; i.alt = ''; th.appendChild(i);
     const m = h('div', 'min-w-0 flex-1'); const t = h('div', 'flex items-start gap-2'); t.appendChild(h('p', 'font-bold leading-tight', x.property));
     t.appendChild(h('span', 'ml-auto shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ' + (x.status === 'Live' ? 'bg-mint-50 text-mint-700 ring-1 ring-mint-200 shine' : 'bg-zuna-50 text-zuna-500 ring-1 ring-zuna-100'), x.status)); m.appendChild(t);
@@ -555,7 +618,7 @@ const renderGH = (D, c) => {
     m.appendChild(h('p', 'text-[11px] ' + (bad ? 'text-rose-700 font-semibold' : soon ? 'text-amber-700 font-semibold' : 'text-zuna-500'), dc.length ? dc.length + (dc.length === 1 ? ' document' : ' documents') + (bad ? ' · ' + bad + ' expired' : '') + (soon ? ' · ' + soon + ' expiring soon' : '') : 'No documents'));
     const ed = ib('button', 'btn !py-1 !px-2.5 text-xs mt-2', 'Edit', 'pencil'); ed.onclick = () => editGH(c, x); m.appendChild(ed);
     card.append(th, m); g.appendChild(card); ZUI.tilt(card, 3); });
-  if (!c.guesthouses.length) g.appendChild(h('div', 'card p-8 text-center text-sm text-zuna-500 md:col-span-2', 'No guest houses yet.'));
+  if (!c.guesthouses.length) { const w = h('div', 'card md:col-span-2'); w.appendChild(ZUI.empty({art: 'bed', title: 'No guest houses yet', text: 'Add the first guest house for ' + c.name + ' with its rooms, photos and contacts.', action: {label: 'Add guest house', onClick: () => editGH(c, null)}})); g.appendChild(w); }
   D.appendChild(g);
 };
 
@@ -622,7 +685,7 @@ const editGH = (c, x) => {
   const s5 = sec('Guest house contacts (POC)'); const ctBox = h('div', 'space-y-2'); s5.appendChild(ctBox); const cts = [];
   const addCT = (k) => { const row = h('div', 'grid grid-cols-2 sm:grid-cols-[1fr_1fr_1.2fr_1fr_auto] gap-2 items-end'); const a = inp(k.name, 'Name'), d = inp(k.designation, 'e.g. Caretaker'), e = inp(k.email, 'email@…', 'email'), p = inp(k.phone, '+91 …');
     const rm = h('button', 'btn !px-2.5 !py-2.5 text-rose-600'); rm.appendChild(icon('trash-2')); rm.type = 'button'; rm.title = 'Remove contact'; rm.setAttribute('aria-label', 'Remove contact'); rm.onclick = () => { row.remove(); cts.splice(cts.indexOf(o), 1); };
-    row.append(field('Name', a), field('Designation', d), field('Email', e), field('Phone', p), rm); const o = {get: () => ({name: a.value, designation: d.value, email: e.value, phone: p.value})}; cts.push(o); ctBox.appendChild(row); };
+    row.append(field('Name', a), field('Designation', d), field('Email', e), field('Phone', p), rm); p.type = 'tel'; p.inputMode = 'tel'; const o = {get: () => ({name: a.value, designation: d.value, email: e.value, phone: p.value}), v: ZUI.validate([[e, ZUI.V.email(false)], [p, ZUI.V.phone(false)], [a, (v) => !v && (e.value.trim() || p.value.trim()) ? 'Enter the contact name.' : '']], {reveal: (el) => editGH.reveal && editGH.reveal(el)})}; cts.push(o); ctBox.appendChild(row); };
   (x.contacts && x.contacts.length ? x.contacts : [{}]).forEach(addCT); const act = ib('button', 'btn text-xs', 'Add contact', 'user-plus'); act.type = 'button'; act.onclick = () => addCT({}); s5.appendChild(act);
   // photos
   const s6 = sec('Photos', x.id ? 'JPG, PNG or WEBP. Resized automatically.' : 'Save the guest house first, then add photos.');
@@ -661,10 +724,13 @@ const editGH = (c, x) => {
   const actions = h('div', 'sticky -bottom-6 z-20 -mx-6 -mb-6 mt-6 px-6 py-3 bg-white border-t border-zuna-100 flex items-center gap-2');
   if (x.id) { const del = ib('button', 'btn text-rose-600', 'Delete guest house', 'trash-2'); del.onclick = async () => { if (!(await ZUI.confirm({title: 'Delete ' + x.property + '?', message: ['Its room types, photos, contacts and documents are deleted too.', 'Bookings are kept.'], ok: 'Delete guest house', tone: 'danger', hold: true}))) return; try { await api('gh/delete', {id: x.id}); closeModal(); toast('Deleted'); load(true); } catch (er) { toast(er.message, true); } }; actions.appendChild(del); }
   const save = h('button', 'ml-auto btn-primary', x.id ? 'Save changes' : 'Create guest house');
-  save.onclick = async () => { save.disabled = true; try {
+  editGH.reveal = (el) => { const pn = el.closest('[role=tabpanel]'); if (pn && pn.hidden) showTab(panels.indexOf(pn)); };
+  const vv = ZUI.validate([[nm, ZUI.V.req('the guest house name')], [city, (v) => !v && st.value === 'Live' ? 'Enter the city of a live guest house.' : '', {get: () => city.get()}], [map, ZUI.V.url(false)], [team, ZUI.V.emails]], {reveal: editGH.reveal});
+  st.addEventListener('change', () => vv.refresh());
+  save.onclick = async () => { if (![vv].concat(cts.map((o) => o.v)).every((v) => v.check())) return; save.disabled = true; try {
     const show = {}; Object.entries(shows).forEach(([k, v]) => show[k] = v.checked);
     const r = await api('gh', {id: x.id, client_id: c.id, name: nm.value, city: city.get(), state: state.get(), country: country.get(), address: addr.get(), map_url: map.value, checkin_time: cin.value, checkout_time: cout.value, team_emails: team.value, operator: op.value, status: st.value, cancellation: cpVal(), inclusions: inc.get(), amenities: am.get(), show, room_types: rts.map((o) => o.get()), client_grades: grades, contacts: cts.map((o) => o.get())});
-    toast('Saved'); await load(true); const fresh = C().guesthouses.find((g) => g.id === r.id); if (!x.id) editGH(C(), fresh); else closeModal(); } catch (er) { toast(er.message, true); } finally { save.disabled = false; } };
+    toast('Saved'); FLASH = 'gh:' + r.id; delete OV[c.id]; await load(true); const fresh = C().guesthouses.find((g) => g.id === r.id); if (!x.id) editGH(C(), fresh); else closeModal(); } catch (er) { toast(er.message, true); } finally { save.disabled = false; } };
   actions.appendChild(save); f.appendChild(actions);
   modal(x.id ? 'Edit ' + x.property : 'New guest house · ' + c.name, f);
 };
@@ -701,7 +767,7 @@ const dataTable = ({cols, rows, st, pageSize = 20, empty = 'Nothing to show.', n
         if (col.actions) { const box = h('div', 'flex justify-end transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100'); box.appendChild(n); td.appendChild(box); }
         else if (n != null) td.append(...[].concat(n)); tr.appendChild(td); });
       body.appendChild(tr); });
-    if (!shown.length) { const tr = h('tr'); const td = h('td', 'px-4 py-12 text-center text-zuna-500', empty); td.colSpan = cols.length; tr.appendChild(td); body.appendChild(tr); }
+    if (!shown.length) { const tr = h('tr'); const td = h('td', 'px-4 py-12 text-center text-zuna-500'); if (typeof empty === 'string') td.textContent = empty; else { td.className = 'px-4 py-2'; td.appendChild(typeof empty === 'function' ? empty() : empty); } td.colSpan = cols.length; tr.appendChild(td); body.appendChild(tr); }
     tb.appendChild(body); scroll.replaceChildren(tb);
     foot.replaceChildren(h('span', 'tabular-nums', list.length ? 'Showing ' + (from + 1) + '–' + (from + shown.length) + ' of ' + list.length + ' ' + noun : 'No ' + noun));
     if (pages > 1) { const nav = h('nav', 'ml-auto flex items-center gap-1'); nav.setAttribute('aria-label', 'Pages');
@@ -744,7 +810,7 @@ const renderBookings = (D, c) => {
     const list = c.bookings.filter((b) => (!BF.gh || b.property === BF.gh) && (BF.when === 'all' || (BF.when === 'upcoming' ? b.check_out > TODAY : b.check_out <= TODAY))
       && (!qq || [b.guest, b.room, b.concur_tr, b.grade, b.base, b.note].join(' ').toLowerCase().includes(qq)));
     info.textContent = c.bookings.length + ' bookings in total' + [['portal', ' booked by ' + c.name + ' users in the portal'], ['zuna', ' added or edited by Zuna']].map(([k, l]) => { const n = c.bookings.filter((b) => b.source === k).length; return n ? ' · ' + n + l : ''; }).join('');
-    if (!table) { table = dataTable({cols, rows: list, st: BF.st, noun: 'bookings', empty: c.bookings.length ? 'No bookings match these filters.' : 'No bookings yet.'}); D.appendChild(table); } else { BF.st.page = 1; table.redraw(list); } };
+    if (!table) { table = dataTable({cols, rows: list, st: BF.st, noun: 'bookings', empty: () => c.bookings.length ? ZUI.empty({art: 'search', compact: true, title: 'No bookings match these filters', text: 'Try another guest house, period or search.'}) : ZUI.empty({art: 'calendar', compact: true, title: 'No bookings yet', text: 'Stays booked in the portal or added here show in this list.'})}); D.appendChild(table); } else { BF.st.page = 1; table.redraw(list); } };
   q.oninput = () => { BF.q = q.value; draw(); }; gsel.onchange = () => { BF.gh = gsel.value; draw(); }; wsel.onchange = () => { BF.when = wsel.value; BF.st.sort = {k: 'stay', dir: BF.when === 'past' ? -1 : 1}; draw(); };
   draw();
 };
@@ -868,9 +934,10 @@ const renderTx = (D, c) => {
     const err = h('p', 'text-sm text-rose-600 hidden'); err.setAttribute('role', 'alert');
     const row = h('div', 'mfoot flex flex-wrap items-center justify-end gap-2'); const save = ib('button', 'btn btn-primary', 'Save', 'check'); save.type = 'submit'; row.appendChild(save);
     f.append(h('p', 'text-xs text-zuna-500', 'Bookings start flowing in as soon as the signing secret, client ID, corporate ID and relay key are saved, then update automatically every 15 minutes. The portal makes a fresh token for every call, so nothing expires. The secret and key are stored securely and never shown again.'), g, amt, skip, err, row);
-    f.onsubmit = async (e) => { e.preventDefault(); err.classList.add('hidden');
+    const vv = ZUI.validate([[api0, ZUI.V.url(false)], [relay, ZUI.V.url(false)], [fee, ZUI.V.num(0, 100000, 'The fee')], [feeG, ZUI.V.num(0, 100, 'GST')]]);
+    f.onsubmit = async (e) => { e.preventDefault(); err.classList.add('hidden'); if (!vv.check()) return;
       try { const r = await api('sync/save', {client_id: c.id, jwt_secret: sec.value.trim(), jwt_client: jcl.value.trim(), jwt_corporate: jco.value.trim(), jwt_iss: iss.value.trim(), jwt_aud: aud.value.trim(), relay_key: key.value.trim(), api_url: api0.value.trim(), relay_url: relay.value.trim(), months: +months.value, skip_free_cxl: skip.input.checked, fee: fee.value, fee_gst: feeG.value});
-        closeModal(); const x = r.synced; toast(!x ? 'Settings saved' : x.ok ? 'Saved · live data connected' + (x.result.added ? ': ' + x.result.added + ' new bookings' : '') : 'Saved, but the booking system did not answer: ' + x.error); paintSync(r.sync);
+        closeModal(); const x = r.synced; toast(!x ? 'Settings saved' : x.ok ? 'Saved · live data connected' + (x.result.added ? ': ' + x.result.added + ' new bookings' : '') : 'Saved, but the booking system did not answer: ' + x.error); paintSync(r.sync); ZUI.flash(ls); delete OV[c.id];
         if (x && x.ok) { st.hist = null; loadHist(); loadStored(); } }
       catch (er) { err.textContent = er.message; err.classList.remove('hidden'); } };
     modal('Live sync settings · ' + c.name, f); };
@@ -984,15 +1051,15 @@ const renderTx = (D, c) => {
       {k: 'act', label: '', actions: true, render: (u) => { const g = h('div', 'flex justify-end gap-1.5');
         if (u.has_file) { const d = ib('button', 'btn !py-1 !px-2 text-xs', 'Original', 'download'); d.onclick = () => original(u); g.appendChild(d); }
         if (!u.undone && u === latest) { const un = ib('button', 'btn !py-1 !px-2 text-xs text-rose-600', 'Undo', 'undo-2'); un.onclick = () => undo(u); g.appendChild(un); } return g; }}];
-    const paint = () => { const s = q.value.trim().toLowerCase(); box.replaceChildren(dataTable({cols, rows: hs.filter((u) => !s || ((u.filename || '') + ' ' + (u.by_email || '')).toLowerCase().includes(s)), st: S2, noun: 'uploads', empty: 'No uploads match.'})); };
+    const paint = () => { const s = q.value.trim().toLowerCase(); box.replaceChildren(dataTable({cols, rows: hs.filter((u) => !s || ((u.filename || '') + ' ' + (u.by_email || '')).toLowerCase().includes(s)), st: S2, noun: 'uploads', empty: () => ZUI.empty({art: 'search', compact: true, title: 'No uploads match', text: 'Search by file name or by who uploaded it.'})})); };
     q.oninput = () => { S2.page = 1; paint(); }; paint(); modal('All uploads · ' + c.name, w); };
   const paintHist = () => { list.replaceChildren(); const hs = st.hist || []; hcount.textContent = hs.length ? '(' + hs.length + ')' : '';
-    if (!hs.length) { list.appendChild(h('p', 'text-sm text-zuna-500', 'No uploads yet.')); return; }
+    if (!hs.length) { list.appendChild(ZUI.empty({art: 'file', compact: true, title: 'No uploads yet', text: 'Upload the hotel transaction report (.xlsx or .csv) to add ' + c.name + "'s hotel bookings."})); return; }
     const latest = hs.find((u) => !u.undone);
     hs.slice(0, 5).forEach((u) => list.appendChild(histCard(u, latest)));
     if (hs.length > 5) { const all = ib('button', 'btn w-full justify-center text-xs', 'View all ' + hs.length + ' uploads', 'file-spreadsheet'); all.onclick = allUploads; list.appendChild(all); } };
   const loadHist = async () => { try { st.hist = (await api('tx/uploads', {client_id: c.id})).uploads; } catch (er) { st.hist = []; } if (list.isConnected) paintHist(); };
-  if (st.hist) paintHist(); else { list.appendChild(h('p', 'text-sm text-zuna-500', 'Loading…')); loadHist(); }
+  if (st.hist) paintHist(); else { list.appendChild(ZUI.skel('rows', 3)); loadHist(); }
   // every hotel booking stored for this client: search, possible duplicates, remove / restore
   const sc = h('div', 'card mt-4 overflow-hidden'); D.appendChild(sc);
   const sh = h('div', 'flex flex-wrap items-center gap-3 px-5 pt-5 pb-3'); const stt = h('div', 'min-w-0'); stt.append(h('p', 'text-sm font-bold', 'Bookings in the portal'), h('p', 'text-xs text-zuna-500', 'Everything uploaded so far. Removed bookings disappear for ' + c.name + ' straight away and can be restored.')); sh.appendChild(stt);
@@ -1008,7 +1075,7 @@ const renderTx = (D, c) => {
   const restoreTx = async (r) => { try { await api('tx/restore', {client_id: c.id, id: r.id}); toast('Booking restored · ' + (r.invoice || r.code)); loadStored(); } catch (er) { toast(er.message, true); } };
   const guestCell = (r) => { const w = h('div', 'min-w-0'); const n1 = h('p', 'font-semibold truncate max-w-[160px]', r.guest || '—'); n1.title = r.guest || ''; w.appendChild(n1); w.appendChild(h('p', 'text-[11px] text-zuna-500', r.emp ? 'Emp ' + r.emp : '')); return w; };
   const paintStored = () => { const S3 = st.stored; tabs2.replaceChildren(); sbody.replaceChildren();
-    if (!S3) { sbody.appendChild(h('p', 'px-5 pb-5 text-sm text-zuna-500', 'Loading…')); return; }
+    if (!S3) { const sk = h('div', '-mx-5 -mb-5 border-t border-zuna-100'); sk.appendChild(ZUI.skel('rows', 6)); sbody.appendChild(sk); return; }
     const dupRows = S3.rows.filter((r) => r.dup), heldGroups = new Set(dupRows.filter((r) => r.held).map((r) => r.dup));
     [['all', 'All', S3.rows.length], ['dup', S3.held ? 'Possible duplicates · ' + S3.held + ' awaiting review' : 'Possible duplicates', S3.dup_groups], ['removed', 'Removed', S3.removed.length]].forEach(([k, l, n]) => { const b = h('button', 'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ' + (st.view === k ? 'bg-zuna-900 text-white shadow' : 'text-zuna-600 hover:bg-white') + (k === 'dup' && n && st.view !== k ? ' !text-amber-700' : ''));
       b.type = 'button'; b.append(document.createTextNode(l), h('span', 'rounded-full px-1.5 text-[11px] font-bold ' + (st.view === k ? 'bg-mint-500 text-zuna-900' : k === 'dup' && n ? 'bg-amber-100 text-amber-800' : 'bg-zuna-100 text-zuna-600'), String(n))); b.onclick = () => { st.view = k; st.sst = {sort: k === 'dup' ? {k: 'guest', dir: 1} : k === 'removed' ? {k: 'at', dir: -1} : {k: 'stay', dir: -1}, page: 1}; paintStored(); }; tabs2.appendChild(b); });
@@ -1020,7 +1087,7 @@ const renderTx = (D, c) => {
         {k: 'inv', label: 'Invoice', sort: (r) => r.invoice, render: (r) => h('p', 'font-medium whitespace-nowrap', r.invoice || r.code)},
         {k: 'at', label: 'Removed', sort: (r) => r.at, render: (r) => [h('p', 'whitespace-nowrap', fDT(r.at)), h('p', 'text-[11px] text-zuna-500', r.by || '')]},
         {k: 'act', label: '', actions: true, render: (r) => { const b = ib('button', 'btn !py-1 !px-2 text-xs text-mint-700', 'Restore', 'undo-2'); b.onclick = () => restoreTx(r); return b; }}];
-      sbody.appendChild(dataTable({cols, rows: S3.removed.filter(match), st: st.sst, noun: 'removed bookings', empty: 'Nothing has been removed.'})); return; }
+      sbody.appendChild(dataTable({cols, rows: S3.removed.filter(match), st: st.sst, noun: 'removed bookings', empty: () => ZUI.empty({art: 'file', compact: true, title: 'Nothing has been removed', text: 'Bookings you remove show here and can be restored.'})})); return; }
     const cols = [
       {k: 'guest', label: st.view === 'dup' ? 'Group · guest' : 'Guest', sort: (r) => st.view === 'dup' ? (heldGroups.has(r.dup) ? '0' : '1') + String(r.dup).padStart(5, '0') + (r.held ? '1' : '0') + r.guest.toLowerCase() : r.guest.toLowerCase(), render: (r) => { const w = guestCell(r);
         if (r.dup && st.view === 'dup') { const g = h('span', 'inline-grid place-items-center mr-1.5 min-w-6 h-5 px-1 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold align-middle', '#' + r.dup); g.title = 'Bookings with the same number are the same guest and stay dates'; w.firstChild.prepend(g); }
@@ -1034,7 +1101,7 @@ const renderTx = (D, c) => {
         if (r.held) { const k = h('button', 'inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-mint-500 text-zuna-900 text-xs font-bold hover:bg-mint-400'); k.type = 'button'; k.title = 'Keep: ' + c.name + ' will see this booking'; k.setAttribute('aria-label', 'Keep booking ' + (r.invoice || r.code)); k.append(icon('check', 'w-3.5 h-3.5'), document.createTextNode('Keep')); k.onclick = () => keepTx(r); g.appendChild(k); }
         const b = h('button', 'grid place-items-center w-8 h-8 rounded-lg ring-1 ring-zuna-100 text-rose-600 hover:bg-rose-50 hover:ring-rose-200'); b.type = 'button'; b.title = 'Remove this booking'; b.setAttribute('aria-label', 'Remove booking ' + (r.invoice || r.code)); b.appendChild(icon('trash-2', 'w-4 h-4')); b.onclick = () => removeTx(r); g.appendChild(b); return g; }}];
     const list2 = (st.view === 'dup' ? dupRows : S3.rows).filter(match);
-    sbody.appendChild(dataTable({cols, rows: list2, st: st.sst, noun: st.view === 'dup' ? 'bookings in duplicate groups' : 'bookings', empty: st.view === 'dup' ? 'No possible duplicates: no two bookings share the same guest and stay dates.' : 'No hotel bookings yet.'})); };
+    sbody.appendChild(dataTable({cols, rows: list2, st: st.sst, noun: st.view === 'dup' ? 'bookings in duplicate groups' : 'bookings', empty: () => st.view === 'dup' ? ZUI.empty({art: 'search', compact: true, title: 'No possible duplicates', text: 'No two bookings share the same guest and stay dates.'}) : q ? ZUI.empty({art: 'search', compact: true, title: 'No bookings match “' + sq.value.trim() + '”', text: 'Search by guest, invoice, hotel or employee code.'}) : ZUI.empty({art: 'hotel', compact: true, title: 'No hotel bookings yet', text: 'Upload a transaction report or set up live sync to bring them in.'})})); };
   sq.oninput = () => { st.sst.page = 1; paintStored(); };
   function loadStored() { api('tx/stored', {client_id: c.id}).then((r) => { st.stored = r; if (sc.isConnected) paintStored(); }).catch((er) => { sbody.replaceChildren(h('p', 'px-5 pb-5 text-sm text-rose-600', er.message)); }); }
   if (st.stored) paintStored(); else { paintStored(); loadStored(); }
@@ -1045,7 +1112,8 @@ const renderUsers = (D, c) => {
   const add = ib('button', 'ml-auto btn-primary', 'Add user', 'user-plus'); add.onclick = () => { const f = h('div', 'space-y-4'); const g = h('div', 'grid sm:grid-cols-2 gap-3'); const n = inp('', 'Full name'), e = inp('', 'name@company.com', 'email');
     const rl = sel('client', [['client', 'Viewer · can view the dashboard'], ['client_admin', 'Client admin · can also manage users']]);
     g.append(field('Name', n), field('Email (login)', e), field('Role', rl, 'sm:col-span-2')); f.appendChild(g); const go = h('button', 'btn-primary', 'Create user'); const out = h('div');
-    go.onclick = async () => { go.disabled = true; try { const r = await api('user', {client_id: c.id, name: n.value, email: e.value, role: rl.value}); if (!r.created) throw new Error('That email already has an account.'); out.replaceChildren(pwBox(e.value.trim().toLowerCase(), r.password)); go.remove(); ZUI.celebrate('User created', e.value.trim().toLowerCase()); load(true); } catch (er) { toast(er.message, true); go.disabled = false; } };
+    const vv = ZUI.validate([[n, ZUI.V.req('their full name')], [e, ZUI.V.email(true)]]);
+    go.onclick = async () => { if (!vv.check()) return; go.disabled = true; try { const r = await api('user', {client_id: c.id, name: n.value, email: e.value, role: rl.value}); if (!r.created) throw new Error('That email already has an account.'); out.replaceChildren(pwBox(e.value.trim().toLowerCase(), r.password)); ZUI.flash(out.firstChild); go.remove(); ZUI.celebrate('User created', e.value.trim().toLowerCase()); load(true); } catch (er) { toast(er.message, true); go.disabled = false; } };
     f.append(go, out); modal('Add user · ' + c.name, f); }; bar.appendChild(add); D.appendChild(bar);
   const B = 'btn !py-1 !px-2 text-xs w-full justify-center whitespace-nowrap';
   const actions = (u) => { const me = u.email === ME.email; const grid = h('div', 'grid grid-cols-[84px_112px_84px] gap-1.5');
@@ -1152,11 +1220,13 @@ const renderSettings = (D, c) => {
   ref();
 };
 
-if ($('#newClient')) $('#newClient').onclick = () => { const f = h('div', 'space-y-3'); const n = inp('', 'e.g. LTM'); f.appendChild(field('Client name', n)); f.appendChild(h('p', 'text-xs text-zuna-500', 'You can add the logo, guest houses and users next.'));
-  const go = h('button', 'btn-primary', 'Create client'); go.onclick = async () => { try { const r = await api('client', {name: n.value}); cur = r.id; tab = 'settings'; closeModal(); toast('Client created'); load(true); } catch (er) { toast(er.message, true); } }; f.appendChild(go); modal('New client', f); };
+function newClient() { const f = h('div', 'space-y-3'); const n = inp('', 'e.g. LTM'); f.appendChild(field('Client name', n)); f.appendChild(h('p', 'text-xs text-zuna-500', 'You can add the logo, guest houses and users next.'));
+  const go = h('button', 'btn-primary', 'Create client'); go.onclick = async () => { try { const r = await api('client', {name: n.value}); cur = r.id; tab = 'settings'; SYS = null; closeModal(); toast('Client created'); load(true); } catch (er) { toast(er.message, true); } }; f.appendChild(go); modal('New client', f); }
 
 const INIT = __STATE__;
-if (INIT && INIT.clients) { S = INIT; cur = (S.clients[0] || {}).id || null; render(); } else load().catch((e) => { $('#detail').replaceChildren(h('div', 'card p-10 text-center text-sm text-rose-700', e.message)); });
+if (INIT && INIT.clients) { S = INIT; cur = (S.clients[0] || {}).id || null; render(); }
+else { const sk = h('div', 'space-y-4'); const g = h('div', 'grid grid-cols-2 xl:grid-cols-4 gap-3'); g.appendChild(ZUI.skel('tiles', 8)); const l = h('div', 'card overflow-hidden'); l.appendChild(ZUI.skel('rows', 6)); sk.append(g, l); $('#detail').replaceChildren(sk);   // shapes of the page while it loads
+  load().catch((e) => { $('#detail').replaceChildren(h('div', 'card p-10 text-center text-sm text-rose-700', e.message)); }); }
 ZUI.pullRefresh(() => load(true));
 })();
 </script>

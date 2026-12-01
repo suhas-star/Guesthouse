@@ -258,6 +258,17 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
       x = await A('tx/keep', {client_id: acme, code: 'INV-OTHER'}); check('Keep makes the booking visible to the client', x.status === 200 && (await T2()).some((r) => r['Invoice No'] === 'INV-OTHER'));
       x = await A('tx/remove', {client_id: acme, code: 'INV-OTHER'});
       check('a removed booking disappears for the client', x.status === 200 && !(await T2()).some((r) => r['Invoice No'] === 'INV-OTHER'));
+      { // admin overview: today at a glance for one client (Zuna team only)
+        const ist = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10), mon = ist.slice(0, 7);
+        const ov = await A('overview', {client_id: acme}), o = ov.j;
+        const held = DB.raw.prepare('SELECT COUNT(*) n FROM transactions WHERE client_id = ? AND held = 1').get(acme).n;
+        const month = DB.raw.prepare("SELECT COUNT(*) n FROM transactions WHERE client_id = ? AND booked >= ? AND booked <= ? AND (held IS NULL OR held = 0)").get(acme, mon + '-01', mon + '-31').n;
+        check('admin overview: tiles for stays, rooms, documents, hotel bookings, sync and held duplicates', ov.status === 200 && o.today === ist && ['checkins', 'checkouts', 'inhouse', 'unassigned', 'docs', 'hotel', 'sync'].every((k) => o[k] && typeof o[k] === 'object') && typeof o.held === 'number', JSON.stringify(o));
+        check('admin overview: held duplicates and this month\'s hotel bookings counted from the stored rows', o.held === held && o.hotel.month === mon && o.hotel.count === month && typeof o.hotel.net === 'number');
+        check('admin overview: live sync off for a client without it', o.sync.ready === false && o.sync.last_ok === null);
+        check('admin overview: unknown client -> 404', (await A('overview', {client_id: 987654})).status === 404);
+        check('admin overview: client admins cannot read it', (await call('/api/admin/overview', {method: 'POST', body: {client_id: acme}, cookie: meera})).status === 403);
+        check('hotel bookings: no live sync -> no sync time, upload time kept', await (async () => { const y = await (await call('/api/tx', {method: 'POST', body: {}, cookie: meera})).json(); return y.live === false && y.synced === null && !!y.updated; })()); }
       x = await A('tx/stored', {client_id: acme}); const rid = x.j.removed[0] && x.j.removed[0].id;
       check('removed bookings are listed (kept for restore)', x.j.removed.length === 1 && x.j.removed[0].invoice === 'INV-OTHER' && x.j.dup_groups === 0);
       x = await A('tx/restore', {client_id: acme, id: rid}); check('a removed booking can be restored', x.status === 200 && (await T2()).some((r) => r['Invoice No'] === 'INV-OTHER'));
@@ -530,7 +541,9 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
       check('live sync: a booking removed by the team is not brought back', x.j.result.skipped_removed === 1 && !row('HB' + fy + '/900001'));
       x = await A('tx/restore', {client_id: sco, id: DB.raw.prepare("SELECT id FROM tx_removed WHERE client_id = ? ORDER BY id DESC LIMIT 1").get(sco).id});
       const V = async (code) => { const y = await call('/api/tx/voucher', {method: 'POST', body: {client_id: sco, code}, cookie: admin}); return {status: y.status, j: await y.json()}; };
-      x = await call('/api/tx', {method: 'POST', body: {client_id: sco}, cookie: admin}); check('live sync: hotel bookings page knows vouchers are available', (await x.json()).live === true);
+      x = await call('/api/tx', {method: 'POST', body: {client_id: sco}, cookie: admin}); { const lj = await x.json(); check('live sync: hotel bookings page knows vouchers are available', lj.live === true);
+        check('live sync: hotel bookings carry the last successful sync time', typeof lj.synced === 'string' && lj.synced === DB.raw.prepare('SELECT last_ok FROM tx_sync WHERE client_id = ?').get(sco).last_ok); }
+      { const ov = await A('overview', {client_id: sco}); check('admin overview: live sync status with last sync time', ov.status === 200 && ov.j.sync.ready === true && !!ov.j.sync.last_ok && !ov.j.sync.last_error); }
       MOCK[0] = {...MOCK[0], totalAmountINR: 14000, checkOut: day(23) + 'T00:00:00Z', totalNumberOfNights: 3}; MOCK[1] = {...MOCK[1], totalAmountINR: 99999};
       x = await A('sync/run', {client_id: sco}); const m1 = row('HB' + fy + '/900001'), m2 = row('HB' + fy + '/900002');
       check('live sync: a changed booking from the API takes the new amount and dates', m1['Net Amount Charged'] === 14000 && m1['Check-Out Date'] === day(23) && m1['Stay Days'] === 3, JSON.stringify(m1));

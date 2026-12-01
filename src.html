@@ -109,6 +109,13 @@ if(document.readyState!=='loading')setTimeout(hide,150);else document.addEventLi
           <div id="today" class="grid grid-cols-2 md:grid-cols-5 gap-3"></div>
           <div id="kpis" class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3"></div>
         </div>
+        <div class="card">
+          <div class="card-h">
+            <div><h2 class="card-t">Occupancy heat-map</h2><p class="card-s" id="hmSub">Share of rooms occupied each night</p></div>
+            <div class="ml-auto flex flex-wrap items-center gap-3"><div id="hmLegend" class="hm-legend" aria-hidden="true"></div><div class="w-full sm:w-56"><select id="hmProp" aria-label="Guest house for the heat-map" class="w-full rounded-xl bg-white ring-1 ring-zuna-100 px-3 py-2 text-sm font-semibold"></select></div></div>
+          </div>
+          <div id="heat" class="px-5 pb-5 grid gap-x-6 gap-y-5 sm:grid-cols-2 xl:grid-cols-4"></div>
+        </div>
         <div class="grid grid-cols-1 xl:grid-cols-3 gap-4">
           <div class="card xl:col-span-2">
             <div class="card-h">
@@ -135,13 +142,6 @@ if(document.readyState!=='loading')setTimeout(hide,150);else document.addEventLi
             <div class="card-h"><div><h2 class="card-t">Stays by base location</h2><p class="card-s" id="baseSub">Where guests travel from</p></div></div>
             <div id="byBase" class="p-5 space-y-3"></div>
           </div>
-        </div>
-        <div class="card">
-          <div class="card-h">
-            <div><h2 class="card-t">Occupancy heat-map</h2><p class="card-s" id="hmSub">Share of rooms occupied each night</p></div>
-            <div class="ml-auto flex flex-wrap items-center gap-3"><div id="hmLegend" class="hm-legend" aria-hidden="true"></div><div class="w-full sm:w-56"><select id="hmProp" aria-label="Guest house for the heat-map" class="w-full rounded-xl bg-white ring-1 ring-zuna-100 px-3 py-2 text-sm font-semibold"></select></div></div>
-          </div>
-          <div id="heat" class="px-5 pb-5 grid gap-x-6 gap-y-5 sm:grid-cols-2 xl:grid-cols-4"></div>
         </div>
       </section>
 

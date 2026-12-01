@@ -678,8 +678,12 @@ async function saveBooking(env, client, b) {
   const gender = ["Male", "Female"].includes(r.gender) ? r.gender : title === "Mr." ? "Male" : title === "Ms." || title === "Mrs." ? "Female" : "Not stated";
   const row = {property: gh.property, guest: (title ? title + " " : "") + name, grade: clean(r.grade, 20) || "Not stated", base: clean(r.base, 60) || "Not stated", check_in: r.check_in, check_out: r.check_out,
     nights: String(Math.round((Date.parse(r.check_out) - Date.parse(r.check_in)) / 864e5)), room, status, concur_tr: clean(r.concur_tr, 40), note: clean(r.note, 300), gender, occupancy: r.occupancy === "Double" ? "Double" : "Single"};
-  if (r.emp_code) row.emp_code = clean(r.emp_code, 30); if (r.wbs) row.wbs = clean(r.wbs, 60);
   const bk = await readSet(env, "bookings"), mn = await readSet(env, "manual"), key = guestKey(row), orig = b.original && b.original.guest ? guestKey(b.original) : "";
+  // employee code, WBS, guest email and mobile: as sent; when the form doesn't send one, the stay keeps what it had
+  const was = bk.rows.find((x) => ghs.some((g) => g.property === x.property) && guestKey(x) === (orig || key)) || {};
+  const extra = {emp_code: clean(r.emp_code, 30), wbs: clean(r.wbs, 60), email: emailList(r.email)[0] || "", phone: clean(r.phone, 20).replace(/[^\d+\-\s]/g, "")};
+  for (const k of Object.keys(extra)) { const v = r[k] === undefined ? clean(was[k], 100) : extra[k]; if (v) row[k] = v; }
+  if (r.email !== undefined && String(r.email).trim() && !row.email) return json({error: "The guest's email address doesn't look right."}, 400);
   let rows = bk.rows.filter((x) => guestKey(x) !== key && (!orig || guestKey(x) !== orig)); rows.push(row);
   let man = mn.rows.filter((x) => guestKey(x) !== key && (!orig || guestKey(x) !== orig)); man.push(row);
   if (orig && orig !== key) { const old = bk.rows.find((x) => guestKey(x) === orig) || b.original; man.push(Object.assign({}, ...BK_COLS.map((k) => ({[k]: String(old[k] || "")})), {status: "Cancelled", note: "Replaced from the admin panel"})); }

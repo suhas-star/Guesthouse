@@ -329,7 +329,7 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
     check('booking carries the guest house helpdesk for the voucher', t1.helpdesk.length === 1 && t1.helpdesk[0].name === 'Ravi' && t1.helpdesk[0].phone === '+91 90000 00000');
     check('booking is confirmed instantly with a ZUNA code', x.status === 200 && /^ZUNA\d+$/.test(t1.code) && t1.status === 'Confirmed' && t1.room === 'A1');
     const em = mails[m0];
-    check('confirmation e-mail goes to the guest with CC and BCC', mails.length === m0 + 1 && em.to[0] === 'karan@acme.example' && em.cc[0] === 'desk@zuna.example' && em.bcc[0] === 'audit@zuna.example' && /Booking confirmed/.test(em.subject) && em.text.includes(t1.code) && em.text.includes('Late arrival') && t1.mail_status === 'sent');
+    check('confirmation e-mail goes to the guest with CC and BCC', mails.length === m0 + 1 && em.to[0] === 'karan@acme.example' && em.cc[0] === 'desk@zuna.example' && em.bcc[0] === 'audit@zuna.example' && /^Booking confirmed · Mr\. Karan Mehta · Acme House · Room A1 · /.test(em.subject) && em.text.includes(t1.code) && em.text.includes('Late arrival') && t1.mail_status === 'sent');
     x = await B(asha, 'guests', {q: 'kar'}); check('booked guest is saved and found by the first letters', x.status === 200 && x.j.guests.length === 1 && x.j.guests[0].name === 'Karan Mehta' && x.j.guests[0].email === 'karan@acme.example' && x.j.guests[0].grade === 'E1' && x.j.guests[0].title === 'Mr.');
     x = await B(asha, 'guests', {q: ''}); check('recent guests are offered before typing', x.j.guests.some((g) => g.name === 'Karan Mehta'));
     x = await B(admin, 'guests', {client_id: other, q: 'kar'}); check("another client's guest list is separate", x.status === 200 && !x.j.guests.some((g) => g.name === 'Karan Mehta'));
@@ -374,6 +374,64 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
       const m9 = mails.length; x = await B(asha, 'book', {property: 'Acme House', check_in: D(360), check_out: D(361), title: 'Mr.', name: 'Team Copy', grade: 'E1', email: 'team.copy@acme.example'});
       check('booking email copies the guest house team and shows the times', x.status === 200 && mails.length === m9 + 1 && mails[m9].cc.includes('frontdesk@acmehouse.example') && /from 12:00 PM/.test(mails[m9].text) && /by 11:00 AM/.test(mails[m9].text));
       const pg9 = await (await call('/', {cookie: asha})).text(); check('clients see the times but not the team email', pg9.includes('"checkin_time":"12:00"') && !pg9.includes('frontdesk@acmehouse.example'));
+    }
+    { // automatic guest house booking emails (guest "Booking confirmed" + guest house "Booking acknowledged", voucher attached)
+      const ps = [], run = async () => { ps.length = 0; await worker.scheduled({cron: '*/15 * * * *'}, env, {waitUntil: (p) => ps.push(p)}); await Promise.all(ps); };
+      const isPdf = (a) => !!a && a.content_type === 'application/pdf' && Buffer.from(a.content, 'base64').subarray(0, 4).toString() === '%PDF';
+      const stay = (name, ci, co, more) => A('booking', {client_id: acme, row: Object.assign({property: 'Acme House', title: 'Mr.', name, grade: 'E1', check_in: ci, check_out: co, room: 'Not assigned', occupancy: 'Single', status: 'Confirmed'}, more || {})});
+      const log = async () => (await A('automail/log', {client_id: acme})).j.rows;
+      const JPG = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAEAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD81KKKK/cDU//Z';
+      await A('client', {id: acme, name: 'Acme', legal_name: 'Acme Industries Limited', grades: ['M1', 'M5', 'M6', 'E1', 'E2'], mail_cc: 'desk@zuna.example', mail_bcc: 'audit@zuna.example'});
+      x = await A('client/logo', {client_id: acme, data_url: png, logo_jpeg: {w: 8, h: 4, data: JPG}});
+      check('a client logo upload keeps a JPEG copy for server vouchers', x.status === 200 && (await A('state', {})).j.clients.find((c) => c.id === acme).voucher_logo === true);
+      check('a logo copy that is not a JPEG is refused', (await A('client/voucher-logo', {client_id: acme, logo_jpeg: {w: 1, h: 1, data: 'iVBORw0KGgo='}})).status === 400);
+      await stay('Old Guest', D(50), D(52), {email: 'old.guest@acme.example'});
+      let m0 = mails.length; await run(); check('automatic emails are off by default', mails.length === m0);
+      x = await A('automail', {client_id: acme, on: true});
+      check('switching automatic emails on records the existing stays without emailing them', x.status === 200 && x.j.baselined >= 2 && mails.length === m0);
+      await run(); check('existing stays are not emailed after switching on', mails.length === m0 && (await log()).length === 0);
+      x = await stay('Vivek Gupta', D(30), D(32), {room: 'A2', email: 'vivek@acme.example', phone: '+91 98450 00001', emp_code: 'EMP-9', wbs: 'WBS-9'});
+      check('a stay added by Zuna keeps the guest email and mobile', x.status === 200 && x.j.row.email === 'vivek@acme.example' && x.j.row.phone === '+91 98450 00001');
+      m0 = mails.length; await run(); const nw = mails.slice(m0), gm = nw.find((m) => m.to[0] === 'vivek@acme.example'), om = nw.find((m) => /^Booking acknowledged/.test(m.subject));
+      check('a new Confirmed stay with an email: exactly one email to the guest', nw.filter((m) => /^Booking confirmed/.test(m.subject)).length === 1 && !!gm, JSON.stringify(nw.map((m) => [m.to, m.subject])));
+      check('the guest email has the client CC and BCC', !!gm && gm.cc.includes('desk@zuna.example') && gm.bcc[0] === 'audit@zuna.example');
+      check('the guest email carries the voucher PDF', !!gm && gm.attachments && gm.attachments.length === 1 && isPdf(gm.attachments[0]) && /^Voucher-ZUNA\d+-VivekGupta\.pdf$/.test(gm.attachments[0].filename));
+      check('the subject has the guest, the guest house and the room', !!gm && /^Booking confirmed · Mr\. Vivek Gupta · Acme House · Room A2 · .* · ZUNA\d+$/.test(gm.subject), gm && gm.subject);
+      { const pdf = Buffer.from(gm.attachments[0].content, 'base64').toString('latin1');
+        check('the server voucher has the Zuna and client logos and the stay details', /\/Im0 /.test(pdf) && /\/Im1 /.test(pdf) && pdf.includes('(Room A2)') && pdf.includes('(EMP-9)') && pdf.includes('(vivek@acme.example)') && pdf.includes('(Zuna Hotel Desk)')); }
+      check('the guest house gets a "Booking acknowledged" email with the voucher', !!om && om.to.join() === 'frontdesk@acmehouse.example' && om.cc.join() === 'hotel@zuna.ai' && om.reply_to === 'hotel@zuna.ai' && isPdf(om.attachments && om.attachments[0]) && /^Booking acknowledged · Mr\. Vivek Gupta · Room A2 · /.test(om.subject) && /As per your confirmation/.test(om.text) && /If any detail doesn't match your records/.test(om.text) && !/Google Maps/.test(om.html), om && JSON.stringify([om.to, om.cc, om.subject]));
+      check('two emails for the stay, no more', nw.length === 2);
+      m0 = mails.length; await run(); check('a second run sends nothing', mails.length === m0);
+      x = await B(asha, 'bookings/voucher', {property: 'Acme House', guest: 'Mr. Vivek Gupta', check_in: D(30)});
+      check('dashboard voucher: the same details as the emailed voucher', x.status === 200 && /^ZUNA\d+$/.test(x.j.trip.code) && x.j.trip.room === 'A2' && x.j.trip.plan === 'EP' && x.j.trip.booked_by === 'Zuna Hotel Desk' && x.j.trip.title === 'Mr.' && x.j.trip.name === 'Vivek Gupta' && x.j.trip.cc === undefined);
+      check('dashboard voucher only for confirmed stays of the client', (await B(asha, 'bookings/voucher', {property: 'Acme House', guest: 'Mr. Nobody', check_in: D(30)})).status === 404 && (await B(asha, 'bookings/voucher', {property: 'Other House', guest: 'Mr. Vivek Gupta', check_in: D(30)})).status === 404);
+      m0 = mails.length; x = await B(asha, 'book', {property: 'Acme House', check_in: D(40), check_out: D(41), title: 'Ms.', name: 'Portal Guest', grade: 'E1', email: 'portal.guest@acme.example'});
+      await run(); check('a stay booked in the portal is emailed once, by the booking itself', x.status === 200 && mails.length === m0 + 1);
+      // a stay without the guest's email waits until 2 days before check-in, then goes to the copies
+      await stay('No Mail', D(10), D(12));
+      m0 = mails.length; await run(); check('a stay without an email waits', mails.length === m0 && !(await log()).some((r) => r.guest === 'Mr. No Mail'));
+      const realNow = Date.now; Date.now = () => realNow() + 8 * 864e5;
+      try { await run(); } finally { Date.now = realNow; }
+      { const nm = mails.slice(m0), g2 = nm.find((m) => /^Booking confirmed · Mr\. No Mail/.test(m.subject));
+        check('2 days before check-in it goes to the CCs', !!g2 && g2.to[0] === 'desk@zuna.example' && isPdf(g2.attachments[0]) && !/· Room /.test(g2.subject) && nm.length === 2, JSON.stringify(nm.map((m) => [m.to, m.subject]))); }
+      // a guest house with no team email and no contact email
+      await A('gh', {client_id: acme, name: 'Quiet House', city: 'Pune', status: 'Live', address: '2 Side Rd', room_types: [{name: 'Std', rooms: 1, room_nos: 'Q1', occupancy: 'Single', grades: []}], contacts: [{name: 'Mohan', phone: '+91 90000 11111'}]});
+      await stay('Quiet Guest', D(20), D(21), {property: 'Quiet House', room: 'Q1', email: 'quiet@acme.example'});
+      m0 = mails.length; await run(); let rows = await log();
+      check('no guest house email: recorded as "no email address", the guest is still emailed', mails.length === m0 + 1 && mails[m0].to[0] === 'quiet@acme.example' && rows.some((r) => r.guest === 'Mr. Quiet Guest' && r.kind === 'operator' && r.status === 'no email address') && rows.some((r) => r.guest === 'Mr. Quiet Guest' && r.kind === 'guest' && r.status === 'sent'));
+      // a failed send is tried again on later runs, 3 times in all, then can be sent again by hand
+      await stay('Fail Guest', D(60), D(61), {email: 'fail@acme.example'});
+      const okFetch = globalThis.fetch; let tries = 0; globalThis.fetch = async (u, o) => String(u).startsWith('https://api.resend.com/') ? (tries++, new Response('{}', {status: 500})) : okFetch(u, o);
+      try { for (let i = 0; i < 4; i++) await run(); } finally { globalThis.fetch = okFetch; }
+      rows = await log(); const fr = rows.find((r) => r.guest === 'Mr. Fail Guest' && r.kind === 'guest');
+      check('a failed email is retried on later runs, 3 tries in all', tries === 6 && !!fr && fr.status === 'failed' && fr.tries === 3, tries + ' ' + JSON.stringify(fr));
+      m0 = mails.length; x = await A('automail/resend', {client_id: acme, key: fr.key, kind: 'guest'});
+      check('admin sends a failed email again', x.status === 200 && x.j.row.status === 'sent' && mails.length === m0 + 1 && mails[m0].to[0] === 'fail@acme.example');
+      check('a sent email is not sent again', (await A('automail/resend', {client_id: acme, key: fr.key, kind: 'guest'})).status === 409);
+      check('client admins cannot use the automatic email settings', (await call('/api/admin/automail', {method: 'POST', body: {client_id: acme, on: false}, cookie: meera})).status === 403);
+      x = await A('audit', {}); check('automatic email actions are in the audit log', x.j.rows.some((r) => r.action === 'Switched automatic guest house emails') && x.j.rows.some((r) => r.action === 'Sent a guest house booking email again'));
+      x = await A('automail', {client_id: acme, on: false}); await stay('Late Guest', D(70), D(71), {email: 'late@acme.example'});
+      m0 = mails.length; await run(); check('switched off: nothing is sent', x.status === 200 && mails.length === m0 && (await A('state', {})).j.clients.find((c) => c.id === acme).auto_gh_mail === false);
     }
     { // rates and blackout dates (Zuna admin only)
       const st = (await A('state', {})).j.clients.find((c) => c.id === acme), g0 = st.guesthouses.find((g) => g.property === 'Acme House');

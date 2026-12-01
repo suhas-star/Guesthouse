@@ -830,9 +830,11 @@ const editBooking = (c, b) => {
   const grade = combo(b && b.grade !== 'Not stated' ? b.grade : '', c.grades, 'Pick or type'), base = combo(b && b.base !== 'Not stated' ? b.base : '', CITY_LIST, 'Pick or type');
   const ci = inp(b ? b.check_in : '', '', 'date'), co = inp(b ? b.check_out : '', '', 'date'), nightsL = h('p', 'text-xs text-zuna-500 mt-1 h-4');
   const room = sel('', [['Not assigned', 'Not assigned']]), occ = sel(b ? b.occupancy : 'Single', ['Single', 'Double']), status = sel(b ? b.status : 'Confirmed', ['Confirmed', 'Not available']);
+  const email = inp(b ? b.email || '' : '', 'For the booking email', 'email'), phone = inp(b ? b.phone || '' : '', 'e.g. +91 98450 12345', 'tel');
   const tr = inp(b ? b.concur_tr : '', 'e.g. 4F2A9'), note = h('textarea', 'inp'); note.rows = 2; note.value = b ? b.note : ''; note.placeholder = 'e.g. Confirmed on WhatsApp';
   const coWrap = h('div'); coWrap.append(co, nightsL);
   g.append(field('Guest house', gh, 'sm:col-span-6'), field('Title', title, 'sm:col-span-1'), field('Guest name', name, 'sm:col-span-3'), field('Gender', gender, 'sm:col-span-2'),
+    field('Guest email', email, 'sm:col-span-3'), field('Guest mobile', phone, 'sm:col-span-3'),
     field('Grade', grade, 'sm:col-span-2'), field('Base location', base, 'sm:col-span-2'), field('Concur TR', tr, 'sm:col-span-2'),
     field('Check-in', ci, 'sm:col-span-2'), field('Check-out', coWrap, 'sm:col-span-2'), field('Status', status, 'sm:col-span-2'),
     field('Room', room, 'sm:col-span-3'), field('Occupancy', occ, 'sm:col-span-3'), field('Note', note, 'sm:col-span-6'));
@@ -862,7 +864,7 @@ const editBooking = (c, b) => {
   actions.appendChild(h('p', 'text-xs text-zuna-500', 'Saved bookings show on the client dashboard right away and are kept when bookings are next updated from e-mails and vouchers.'));
   const save = h('button', 'ml-auto btn-primary shrink-0', b ? 'Save changes' : 'Add booking'); actions.appendChild(save); f.appendChild(actions);
   save.onclick = async () => { const w = check(); if (w.length && !(await ZUI.confirm({title: 'Save with these warnings?', message: 'Please check before saving:', items: w, ok: 'Save anyway', cancel: 'Go back', tone: 'warn'}))) return; save.disabled = true;
-    try { await api('booking', {client_id: c.id, original: b ? {guest: b.guest, check_in: b.check_in} : null, row: {property: gh.value, title: title.value, name: name.value, gender: sexOf(), grade: grade.get(), base: base.get(), check_in: ci.value, check_out: co.value, room: room.value, occupancy: occ.value, status: status.value, concur_tr: tr.value, note: note.value}});
+    try { await api('booking', {client_id: c.id, original: b ? {guest: b.guest, check_in: b.check_in} : null, row: {property: gh.value, title: title.value, name: name.value, gender: sexOf(), grade: grade.get(), base: base.get(), check_in: ci.value, check_out: co.value, room: room.value, occupancy: occ.value, status: status.value, concur_tr: tr.value, note: note.value, email: email.value, phone: phone.value}});
       closeModal(); ZUI.celebrate(b ? 'Booking updated' : 'Booking added', ((title.value ? title.value + ' ' : '') + name.value.trim()) + ' · ' + fD(ci.value) + ' → ' + fD(co.value)); BF.when = co.value > TODAY ? BF.when : 'all'; load(true); } catch (er) { toast(er.message, true); } finally { save.disabled = false; } };
   modal(b ? 'Edit booking · ' + b.guest : 'New booking · ' + c.name, f);
 };

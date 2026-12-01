@@ -1237,7 +1237,8 @@ const renderAutoMail = (body, c, sec) => {
     catch (er) { sw.input.checked = !on; toast(er.message, true); } });
   const aw = h('div', 'space-y-2'); aw.append(sw, h('p', 'text-xs text-zuna-500 leading-relaxed', 'Checked every 15 minutes. The guest is emailed as soon as the stay has their email address; without one, the email goes to the copies above 2 days before check-in. The default CC and BCC get a copy.'));
   body.appendChild(sec('Automatic emails', 'For stays added by Zuna or from guest house updates. Stays booked in the portal are emailed when they are booked.', aw));
-  const lw = h('div', 'min-w-0'); lw.appendChild(ZUI.skel('rows', 3)); body.appendChild(sec('Recent automatic emails', 'The last 50, newest first. Times are IST.', lw));
+  const ls = h('section', 'pt-5'); const lh = h('div', 'mb-3'); lh.append(h('h4', 'text-sm font-bold', 'Recent automatic emails'), h('p', 'text-xs text-zuna-500 mt-1', 'The last 50, newest first. Times are IST.'));
+  const lw = h('div', 'min-w-0'); lw.appendChild(ZUI.skel('rows', 3)); ls.append(lh, lw); body.appendChild(ls);
   const ST = {sent: ['Sent', 'bg-mint-50 text-mint-700 ring-1 ring-mint-200'], failed: ['Failed', 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'], 'no email address': ['No email address', 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'], sending: ['Sending', 'bg-zuna-50 text-zuna-600 ring-1 ring-zuna-100']};
   const st = AM.st[c.id] = AM.st[c.id] || {sort: {k: 'at', dir: -1}, page: 1};
   const paint = async () => { let j; try { j = await api('automail/log', {client_id: c.id}); } catch (er) { lw.replaceChildren(h('p', 'text-sm text-rose-700', er.message)); return; }
@@ -1247,12 +1248,13 @@ const renderAutoMail = (body, c, sec) => {
     if (c.logo && !j.voucher_logo) notes.appendChild(h('p', 'text-xs text-zuna-500', 'Preparing the client logo for vouchers…'));
     const again = (r) => { if (!['failed', 'no email address', 'sending'].includes(r.status)) return h('span'); const b = ib('button', 'btn !py-1 text-xs', 'Send again', 'send'); b.type = 'button';
       b.onclick = async () => { b.disabled = true; try { const x = await api('automail/resend', {client_id: c.id, key: r.key, kind: r.kind}); toast('Email sent'); paint(); } catch (er) { toast(er.message, true); paint(); } }; return b; };
-    const who = (r) => { const d = h('div'); d.append(h('p', 'font-semibold', r.guest || '—'), h('p', 'text-xs text-zuna-500', r.kind === 'operator' ? 'To the guest house' : 'To the guest')); return d; };
-    const to = (r) => { const d = h('div', 'max-w-[16rem]'); d.append(h('p', 'truncate', r.to_addr || '—')); if (r.cc_addr) d.appendChild(h('p', 'text-xs text-zuna-500 truncate', 'CC ' + r.cc_addr)); d.title = [r.to_addr, r.cc_addr && 'CC ' + r.cc_addr, r.result].filter(Boolean).join('\n'); return d; };
-    const cols = [{k: 'guest', label: 'Guest', sort: (r) => r.guest, render: who}, {k: 'gh', label: 'Guest house', sort: (r) => r.property, render: (r) => r.property},
-      {k: 'dates', label: 'Dates', sort: (r) => r.check_in, td: 'whitespace-nowrap tabular-nums', render: (r) => fD(r.check_in) + ' – ' + fD(r.check_out)}, {k: 'to', label: 'To', render: to},
+    const who = (r) => { const d = h('div', 'whitespace-nowrap'); d.append(h('p', 'font-semibold', r.guest || '—'), h('p', 'text-xs text-zuna-500', r.kind === 'operator' ? 'To the guest house' : 'To the guest')); return d; };
+    const dates = (r) => { const a = fD(r.check_in), z = fD(r.check_out); return a.slice(-4) === z.slice(-4) ? a.slice(0, -5) + ' – ' + z : a + ' – ' + z; };
+    const to = (r) => { const d = h('div', 'max-w-[12rem]'); d.append(h('p', 'truncate', r.to_addr || '—')); if (r.cc_addr) d.appendChild(h('p', 'text-xs text-zuna-500 truncate', 'CC ' + r.cc_addr)); d.title = [r.to_addr, r.cc_addr && 'CC ' + r.cc_addr, r.result].filter(Boolean).join('\n'); return d; };
+    const cols = [{k: 'guest', label: 'Guest', sort: (r) => r.guest, render: who}, {k: 'gh', label: 'Guest house', sort: (r) => r.property, td: 'whitespace-nowrap', render: (r) => r.property},
+      {k: 'dates', label: 'Dates', sort: (r) => r.check_in, td: 'whitespace-nowrap tabular-nums', render: dates}, {k: 'to', label: 'To', render: to},
       {k: 'status', label: 'Status', sort: (r) => r.status, render: (r) => { const x = ST[r.status] || [r.status, 'bg-zuna-50 text-zuna-600']; const bd = badge(x[0], x[1]); if (r.tries > 1) bd.title = r.tries + ' tries'; return bd; }},
-      {k: 'at', label: 'Time (IST)', sort: (r) => r.sent_at || r.created, td: 'whitespace-nowrap tabular-nums text-zuna-600', render: (r) => istTime(r.sent_at || r.created)}, {k: 'act', label: '', actions: true, render: again}];
+      {k: 'at', label: 'Time (IST)', sort: (r) => r.sent_at || r.created, td: 'whitespace-nowrap tabular-nums text-zuna-600', render: (r) => { const t = r.sent_at || r.created; try { return new Date(t).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'}); } catch (e) { return t; } }}, {k: 'act', label: '', actions: true, render: again}];
     lw.replaceChildren(notes, dataTable({cols, rows: j.rows, st, pageSize: 10, noun: 'emails', empty: c.auto_gh_mail ? 'No automatic emails yet.' : 'Automatic emails are off.'})); };
   paint();
   // a logo uploaded before vouchers were made on the server: make its voucher copy now

@@ -1806,7 +1806,7 @@ async function adminApi(req, env, user, path) {
         if (b.id) await env.DB.prepare("UPDATE clients SET name = ?, grades = ?, active = ?, legal_name = ?, mail_cc = ?, mail_bcc = ? WHERE id = ?").bind(name, grades, b.active === false ? 0 : 1, clean(b.legal_name, 160), emailList(b.mail_cc).join(", "), emailList(b.mail_bcc).join(", "), +b.id).run();
         if (b.id && ("elig_male" in b || "elig_female" in b)) { const M = parseGrades(b.elig_male), F = parseGrades(b.elig_female);
           await env.DB.prepare("UPDATE clients SET elig = ? WHERE id = ?").bind(M.length || F.length ? JSON.stringify({Male: M, Female: F}) : null, +b.id).run(); }
-        else { const r = await env.DB.prepare("INSERT INTO clients (name, grades, active, created) VALUES (?, ?, 1, ?)").bind(name, grades, now).run(); return json({ok: true, id: r.meta ? r.meta.last_row_id : r.lastInsertRowid}); }
+        else if (!b.id) { const r = await env.DB.prepare("INSERT INTO clients (name, grades, active, created) VALUES (?, ?, 1, ?)").bind(name, grades, now).run(); return json({ok: true, id: r.meta ? r.meta.last_row_id : r.lastInsertRowid}); }
         return json({ok: true, id: +b.id});
       }
       case "/api/admin/client/logo": {

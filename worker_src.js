@@ -1049,7 +1049,8 @@ async function tripMail(env, client, trip, gh, kind, pdf) {
   const K = {confirmed: {head: "Your stay is confirmed", tag: "CONFIRMED", bg: "#02C988", fg: "#0b0033", subj: "Booking confirmed"},
     changed: {head: "Your booking has been changed", tag: "CHANGED", bg: "#F5B83D", fg: "#2b1a00", subj: "Booking changed"},
     cancelled: {head: "Your booking has been cancelled", tag: "CANCELLED", bg: "#F06B7A", fg: "#ffffff", subj: "Booking cancelled"}}[kind];
-  const subject = K.subj + " · " + trip.property + " · " + fmtD(trip.check_in) + " – " + fmtD(trip.check_out) + " · " + (trip.code || "");
+  const roomTxt = trip.room ? (/^room\b/i.test(String(trip.room)) ? String(trip.room) : "Room " + trip.room) : "";
+  const subject = [K.subj, trip.property, roomTxt, fmtD(trip.check_in) + " – " + fmtD(trip.check_out), trip.code || ""].filter(Boolean).join(" · ");
   const pol = kind !== "cancelled" ? await cxlPolicy(env, gh, trip).catch(() => null) : null;
   const att = pdf && pdf.content && kind !== "cancelled" ? [{filename: pdf.filename || "Voucher.pdf", content: pdf.content, content_type: "application/pdf"}] : [];
   const live = kind !== "cancelled", L = "font-size:10.5px;letter-spacing:1.2px;font-weight:700;color:#6b6496";
@@ -1058,30 +1059,61 @@ async function tripMail(env, client, trip, gh, kind, pdf) {
     ["Employee code", trip.emp_code || ""], ["Remarks", trip.note || ""], kind === "cancelled" ? ["Reason", trip.cancel_reason || ""] : null].filter((r) => r && r[1]);
   const c0 = helpdeskOf(gh)[0];
   const ln = (t, st) => t ? '<div style="' + (st || "color:#4a4475") + '">' + esc(t) + '</div>' : "";
-  const html = '<!doctype html><html><body style="margin:0;background:#f1effa;font-family:Inter,Segoe UI,Arial,sans-serif;color:#12005A">'
-    + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:28px 12px"><table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%">'
-    + '<tr><td style="padding:0 4px 14px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="font-size:22px;font-weight:800;letter-spacing:-.5px;color:#12005A">zuna<span style="color:#02C988">.</span></td>'
+  const mapUrl = gh.map_url && /^https?:\/\//.test(gh.map_url) ? gh.map_url : "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent([trip.property, gh.address || gh.city].filter(Boolean).join(", "));
+  const tel = c0 && c0.phone ? String(c0.phone).split(/[;,]/)[0].replace(/[^\d+]/g, "") : "";
+  const F = "font-family:Inter,'Segoe UI',Roboto,Arial,sans-serif;";
+  const tile = (k, v, w, sub) => '<td width="' + w + '" valign="top" style="padding:4px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f6f5fc" style="background:#f6f5fc;border-radius:12px"><tr><td height="66" valign="top" style="padding:12px 14px">'
+    + '<div style="' + L + '">' + k + '</div><div style="font-size:16px;font-weight:800;color:#12005A;margin-top:5px;white-space:nowrap">' + esc(v || "—") + '</div>' + (sub ? '<div style="font-size:11.5px;color:#6b6496;margin-top:1px">' + esc(sub) + '</div>' : '') + '</td></tr></table></td>';
+  const det = [["Guest", guestOf(trip)], ["Employee code", trip.emp_code], ["Concur ID", trip.concur_tr], ["WBS ID", trip.wbs], ["Remarks", trip.note],
+    kind === "cancelled" && trip.cancel_charge != null ? ["Cancellation charge", (+trip.cancel_charge ? "₹" + (+trip.cancel_charge).toLocaleString("en-IN") : "No charge") + (trip.cancel_basis ? " · " + trip.cancel_basis : "")] : null,
+    kind === "cancelled" ? ["Reason", trip.cancel_reason] : null].filter((r) => r && r[1]);
+  const btn = (href, label, primary) => '<a href="' + esc(href) + '" style="display:inline-block;' + F + (primary ? 'background:#12005A;color:#ffffff;border-bottom:3px solid #02C988;' : 'background:#ffffff;color:#12005A;border:1px solid #d9d4ef;') + 'text-decoration:none;font-weight:700;font-size:14px;padding:11px 18px;border-radius:12px;margin:0 8px 8px 0">' + label + '</a>';
+  const html = '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;padding:0;background:#f1effa;' + F + 'color:#12005A">'
+    + '<div style="display:none;max-height:0;overflow:hidden">' + esc(K.head + " · " + trip.property + (roomTxt ? " · " + roomTxt : "") + " · " + fmtD(trip.check_in) + " – " + fmtD(trip.check_out)) + '</div>'
+    + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f1effa" style="background:#f1effa"><tr><td align="center" style="padding:28px 12px">'
+    + '<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%">'
+    // brand bar
+    + '<tr><td style="padding:0 6px 14px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="font-size:24px;font-weight:800;letter-spacing:-.6px;color:#12005A">zuna<span style="color:#02C988">.</span></td>'
     + '<td align="right" style="font-size:12px;color:#6b6496">' + esc(client.name || "") + ' · Guest house booking</td></tr></table></td></tr>'
-    + '<tr><td style="background:#ffffff;border-radius:18px;border:1px solid #e4e0f3;overflow:hidden"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">'
-    + '<tr><td style="background:#12005A;padding:22px 28px;border-radius:18px 18px 0 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td>'
-    + '<div style="display:inline-block;background:' + K.bg + ';color:' + K.fg + ';font-size:11px;font-weight:800;letter-spacing:1.4px;padding:4px 10px;border-radius:99px">' + K.tag + '</div>'
-    + '<div style="color:#ffffff;font-size:22px;font-weight:800;margin-top:10px">' + esc(K.head) + '</div>'
-    + '<div style="color:#c9c2ec;font-size:13px;margin-top:3px">' + esc(guestOf(trip)) + (att.length ? ' · voucher attached as PDF' : '') + '</div></td>'
-    + '<td align="right" valign="top"><div style="color:#c9c2ec;' + L.replace("color:#6b6496", "") + '">BOOKING CODE</div><div style="color:#ffffff;font-size:20px;font-weight:800;letter-spacing:.5px;margin-top:4px">' + esc(trip.code || "—") + '</div></td></tr></table></td></tr>'
-    + '<tr><td style="padding:22px 28px 6px"><div style="font-size:19px;font-weight:800">' + esc(trip.property) + '</div>' + ln(gh.address || gh.city || "", "font-size:13px;color:#6b6496;margin-top:3px") + '</td></tr>'
-    + '<tr><td style="padding:14px 28px 4px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f5fc;border-radius:14px"><tr>'
-    + '<td style="padding:14px 18px" width="42%"><div style="' + L + '">CHECK-IN</div><div style="font-size:17px;font-weight:800;margin-top:4px">' + esc(dow(trip.check_in)) + '</div>' + ln(gh.checkin_time ? "from " + time12(gh.checkin_time) : "", "font-size:12.5px;color:#6b6496;margin-top:2px") + '</td>'
-    + '<td align="center" width="16%"><div style="display:inline-block;border:1px solid #d9d4ef;border-radius:99px;padding:5px 10px;font-size:12px;font-weight:700;color:#12005A;background:#fff;white-space:nowrap">' + nights + (nights === 1 ? " night" : " nights") + '</div></td>'
-    + '<td style="padding:14px 18px" align="right" width="42%"><div style="' + L + '">CHECK-OUT</div><div style="font-size:17px;font-weight:800;margin-top:4px">' + esc(dow(trip.check_out)) + '</div>' + ln(gh.checkout_time ? "by " + time12(gh.checkout_time) : "", "font-size:12.5px;color:#6b6496;margin-top:2px") + '</td></tr></table></td></tr>'
-    + '<tr><td style="padding:14px 28px 4px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px">'
-    + rows.map(([k, v], n) => { const bd = n < rows.length - 1 ? "border-bottom:1px solid #efedf7;" : ""; return '<tr><td style="padding:8px 0;color:#6b6496;width:140px;vertical-align:top;' + bd + '">' + esc(k) + '</td><td style="padding:8px 0;font-weight:700;' + bd + '">' + esc(v) + '</td></tr>'; }).join("")
+    // hero
+    + '<tr><td bgcolor="#12005A" style="background:#12005A;border-radius:18px 18px 0 0;padding:26px 28px 24px;border-bottom:4px solid #02C988"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td valign="top">'
+    + '<span style="display:inline-block;background:' + K.bg + ';color:' + K.fg + ';font-size:11px;font-weight:800;letter-spacing:1.4px;padding:5px 11px;border-radius:99px">' + K.tag + '</span>'
+    + '<div style="color:#ffffff;font-size:24px;line-height:1.2;font-weight:800;margin-top:12px">' + esc(K.head) + '</div>'
+    + '<div style="color:#c9c2ec;font-size:14px;margin-top:6px">' + esc(guestOf(trip)) + (trip.grade ? ' · ' + esc(trip.grade) : '') + '</div></td>'
+    + '<td align="right" valign="top" style="padding-left:12px"><div style="color:#a99fe0;font-size:10.5px;letter-spacing:1.2px;font-weight:700">BOOKING CODE</div><div style="color:#ffffff;font-size:21px;font-weight:800;letter-spacing:.5px;margin-top:4px;white-space:nowrap">' + esc(trip.code || "—") + '</div></td></tr></table></td></tr>'
+    // body card
+    + '<tr><td bgcolor="#ffffff" style="background:#ffffff;border:1px solid #e4e0f3;border-top:0;border-radius:0 0 18px 18px;padding:24px 24px 8px">'
+    + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0">'
+    + '<tr><td style="padding:0 4px"><div style="font-size:20px;font-weight:800;color:#12005A">' + esc(trip.property) + '</div>' + ln(gh.address || gh.city || "", "font-size:13px;line-height:1.45;color:#6b6496;margin-top:4px") + '</td></tr>'
+    // dates
+    + '<tr><td style="padding:16px 0 4px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e4e0f3;border-radius:14px"><tr>'
+    + '<td width="42%" style="padding:16px 18px"><div style="' + L + '">CHECK-IN</div><div style="font-size:18px;font-weight:800;margin-top:5px;color:#12005A">' + esc(dow(trip.check_in)) + '</div>' + ln(gh.checkin_time ? "from " + time12(gh.checkin_time) : "", "font-size:12.5px;color:#6b6496;margin-top:3px") + '</td>'
+    + '<td width="16%" align="center"><span style="display:inline-block;background:#e9fbf4;color:#047a55;border-radius:99px;padding:6px 12px;font-size:12px;font-weight:800;white-space:nowrap">' + nights + (nights === 1 ? " night" : " nights") + '</span></td>'
+    + '<td width="42%" align="right" style="padding:16px 18px"><div style="' + L + '">CHECK-OUT</div><div style="font-size:18px;font-weight:800;margin-top:5px;color:#12005A">' + esc(dow(trip.check_out)) + '</div>' + ln(gh.checkout_time ? "by " + time12(gh.checkout_time) : "", "font-size:12.5px;color:#6b6496;margin-top:3px") + '</td></tr></table></td></tr>'
+    // tiles
+    + '<tr><td style="padding:8px 0 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>'
+    + tile("ROOM", roomTxt.replace(/^Room /, "") || "To be assigned", "25%") + tile("OCCUPANCY", trip.occupancy === "Double" ? "Double" : "Single", "25%", trip.occupancy === "Double" ? "Shared room" : "Own room") + tile("MEAL PLAN", String(planLabel(trip.plan)).split(" · ")[0], "25%", String(planLabel(trip.plan)).split(" · ").slice(1).join(" · ")) + tile("GRADE", trip.grade, "25%")
+    + '</tr></table></td></tr>'
+    // details
+    + '<tr><td style="padding:14px 4px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px">'
+    + det.map(([k, v], n) => { const bd = n < det.length - 1 ? "border-bottom:1px solid #efedf7;" : ""; return '<tr><td style="padding:9px 0;color:#6b6496;width:140px;vertical-align:top;' + bd + '">' + esc(k) + '</td><td style="padding:9px 0;font-weight:700;color:#12005A;' + bd + '">' + esc(v) + '</td></tr>'; }).join("")
     + '</table></td></tr>'
-    + (live && gh.map_url ? '<tr><td style="padding:16px 28px 4px"><a href="' + esc(gh.map_url) + '" style="display:inline-block;background:#12005A;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:11px 18px;border-radius:12px;border-bottom:3px solid #02C988">Open in Google Maps</a></td></tr>' : '')
-    + '<tr><td style="padding:18px 28px 24px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e4e0f3;border-radius:14px"><tr>'
-    + (live && c0 ? '<td style="padding:14px 16px;font-size:13px;vertical-align:top;border-right:1px solid #e4e0f3" width="50%"><div style="' + L + '">GUEST HOUSE HELPDESK</div>' + ln(c0.name + (c0.designation ? " · " + c0.designation : ""), "font-weight:700;margin-top:5px") + ln(c0.phone) + ln(c0.email) + '</td>' : '')
-    + '<td style="padding:14px 16px;font-size:13px;vertical-align:top"><div style="' + L + '">ZUNA SUPPORT</div><div style="font-weight:700;margin-top:5px">Zuna Hotel Desk</div><div style="color:#4a4475">+91 91009 90530</div><div style="color:#4a4475">hotel@zuna.ai</div></td></tr></table></td></tr>'
+    // cancellation policy
+    + (live && pol ? '<tr><td style="padding:16px 0 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#e9fbf4" style="background:#e9fbf4;border-radius:12px;border-left:4px solid #02C988"><tr><td style="padding:12px 16px">'
+      + '<div style="font-size:10.5px;letter-spacing:1.2px;font-weight:700;color:#047a55">CANCELLATION POLICY</div><div style="font-size:14px;font-weight:700;color:#0b3d2c;margin-top:4px">' + esc(pol.line) + '</div></td></tr></table></td></tr>' : '')
+    // voucher attached
+    + (att.length ? '<tr><td style="padding:12px 0 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px dashed #cfc8ec;border-radius:12px"><tr>'
+      + '<td width="52" style="padding:12px 0 12px 14px"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="#F06B7A" style="background:#F06B7A;color:#ffffff;font-size:11px;font-weight:800;border-radius:8px;padding:9px 7px;letter-spacing:.5px">PDF</td></tr></table></td>'
+      + '<td style="padding:12px 14px 12px 6px"><div style="font-size:14px;font-weight:700;color:#12005A">' + esc(att[0].filename) + '</div><div style="font-size:12.5px;color:#6b6496;margin-top:2px">Booking voucher attached · show it at check-in</div></td></tr></table></td></tr>' : '')
+    // actions
+    + (live ? '<tr><td style="padding:18px 4px 6px">' + btn(mapUrl, "Open in Google Maps", true) + (tel ? btn("tel:" + tel, "Call the guest house", false) : '') + '</td></tr>' : '')
+    // contacts
+    + '<tr><td style="padding:10px 0 18px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e4e0f3;border-radius:14px"><tr>'
+    + (live && c0 ? '<td width="50%" valign="top" style="padding:14px 16px;font-size:13px;line-height:1.5;border-right:1px solid #e4e0f3"><div style="' + L + '">GUEST HOUSE HELPDESK</div>' + ln(c0.name + (c0.designation ? " · " + c0.designation : ""), "font-weight:700;margin-top:5px;color:#12005A") + ln(c0.phone) + ln(c0.email) + '</td>' : '')
+    + '<td valign="top" style="padding:14px 16px;font-size:13px;line-height:1.5"><div style="' + L + '">ZUNA SUPPORT</div><div style="font-weight:700;margin-top:5px;color:#12005A">Zuna Hotel Desk</div><div style="color:#4a4475">+91 91009 90530</div><div style="color:#4a4475">hotel@zuna.ai</div></td></tr></table></td></tr>'
     + '</table></td></tr>'
-    + '<tr><td style="padding:16px 6px;font-size:12px;color:#7d76a8;line-height:1.5">' + (live ? (att.length ? 'Please show the attached voucher or this email at check-in. ' : 'Please show this email at check-in. ') + 'To change or cancel the booking, contact Zuna support.' : 'If this is not expected, contact Zuna support.') + '<br>Zuna Travel Solutions</td></tr>'
+    // footer
+    + '<tr><td align="center" style="padding:18px 10px 4px;font-size:12px;line-height:1.6;color:#7d76a8">' + (live ? (att.length ? 'Please show the attached voucher or this email at check-in. ' : 'Please show this email at check-in. ') + 'To change or cancel, contact Zuna support and quote ' + esc(trip.code || "your booking code") + '.' : 'If this is not expected, contact Zuna support.') + '<br><span style="color:#12005A;font-weight:700">Zuna Travel Solutions</span> · Booking. Better. Faster. Smarter.</td></tr>'
     + '</table></td></tr></table></body></html>';
   const text = K.head + "\n\nBooking code: " + (trip.code || "") + "\nGuest house: " + trip.property + (gh.address ? ", " + gh.address : "") + "\nCheck-in: " + dow(trip.check_in) + (gh.checkin_time ? ", from " + time12(gh.checkin_time) : "")
     + "\nCheck-out: " + dow(trip.check_out) + (gh.checkout_time ? ", by " + time12(gh.checkout_time) : "") + "\nNights: " + nights + "\n" + rows.map(([k, v]) => k + ": " + v).join("\n")

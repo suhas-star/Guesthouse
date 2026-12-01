@@ -416,6 +416,8 @@ const SCHEMA = [
   // live sync settings per client: partner API address, relay, secrets (never sent back to the browser) and the last run
   "CREATE TABLE IF NOT EXISTS tx_sync (client_id INTEGER PRIMARY KEY, api_url TEXT, relay_url TEXT, relay_key TEXT, token TEXT, months INTEGER DEFAULT 2, skip_free_cxl INTEGER DEFAULT 1, enabled INTEGER DEFAULT 0, fee REAL, fee_gst REAL, hotel_gst REAL, gst_slab INTEGER, jwt_secret TEXT, jwt_iss TEXT, jwt_aud TEXT, jwt_client TEXT, jwt_corporate TEXT, last_voucher TEXT, last_run TEXT, last_ok TEXT, last_error TEXT, last_result TEXT)",
   // automatic guest house booking emails: one row per stay (property|guest|check-in) and kind (guest / operator)
+  // guest contact details for guest house stays (email, mobile, employee code, WBS), filled from the travel requests; key = property|guest|check-in
+  "CREATE TABLE IF NOT EXISTS stay_contacts (client_id INTEGER NOT NULL, key TEXT NOT NULL, email TEXT, phone TEXT, emp_code TEXT, wbs TEXT, updated TEXT, PRIMARY KEY (client_id, key))",
   "CREATE TABLE IF NOT EXISTS gh_mail (client_id INTEGER NOT NULL, key TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'guest', sig TEXT, status TEXT, guest TEXT, property TEXT, check_in TEXT, check_out TEXT, to_addr TEXT, cc_addr TEXT, subject TEXT, result TEXT, tries INTEGER DEFAULT 0, created TEXT, sent_at TEXT, PRIMARY KEY (client_id, key, kind))",
   "CREATE INDEX IF NOT EXISTS gh_mail_out ON gh_mail (client_id, check_out)",
   "CREATE TABLE IF NOT EXISTS tx_removed (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, code TEXT NOT NULL, row TEXT NOT NULL, upload_id INTEGER, by_email TEXT, at TEXT, restored TEXT)",
@@ -1220,11 +1222,22 @@ function stayTrip(x, client, gh) {
     email: emailList(x.email)[0] || "", phone: clean(x.phone, 20), base: stated(x.base, 60), concur_tr: clean(x.concur_tr, 40), wbs: clean(x.wbs, 60), occupancy: x.occupancy === "Double" ? "Double" : "Single", plan: "EP",
     check_in: x.check_in, check_out: x.check_out, status: "Confirmed", cc: emailList(client.mail_cc).join(", "), bcc: emailList(client.mail_bcc).join(", "), booked_at: new Date().toISOString(), booked_by: "Zuna Hotel Desk", helpdesk: helpdeskOf(gh)};
 }
+// fill a stay's missing email / mobile / employee code / WBS from stay_contacts
+async function withContacts(env, cid, list) {
+  const need = list.filter((x) => !emailList(x.email).length || !x.phone || !x.emp_code || !x.wbs); if (!need.length) return list;
+  const keys = [...new Set(need.map(autoKey))], got = new Map();
+  for (let i = 0; i < keys.length; i += 90) { const part = keys.slice(i, i + 90);
+    const {results} = await env.DB.prepare("SELECT key, email, phone, emp_code, wbs FROM stay_contacts WHERE client_id = ? AND key IN (" + part.map(() => "?").join(",") + ")").bind(cid, ...part).all().catch(() => ({results: []}));
+    results.forEach((r) => got.set(r.key, r)); }
+  return list.map((x) => { const c = got.get(autoKey(x)); if (!c) return x; const y = Object.assign({}, x);
+    for (const f of ["email", "phone", "emp_code", "wbs"]) if (!y[f] && c[f]) y[f] = c[f]; return y; });
+}
 // the client's Confirmed stays still to come, as its dashboard shows them (manual entries are already part of `bookings`)
 async function autoStays(env, client, ghs, rows) {
   const names = new Set(ghs.map((g) => g.property)), today = istToday(), seen = new Set();
-  return (rows || (await readSet(env, "bookings")).rows).filter((x) => { if (!names.has(x.property) || x.status !== "Confirmed" || !isoD.test(x.check_in || "") || !(String(x.check_out || "") >= today)) return false;
+  const list = (rows || (await readSet(env, "bookings")).rows).filter((x) => { if (!names.has(x.property) || x.status !== "Confirmed" || !isoD.test(x.check_in || "") || !(String(x.check_out || "") >= today)) return false;
     const k = autoKey(x); if (seen.has(k)) return false; seen.add(k); return true; });
+  return withContacts(env, client.id, list);
 }
 // switching the emails on: the stays already there are recorded as sent before ("baseline"), so only new ones are emailed
 async function autoBaseline(env, client) {
@@ -1346,7 +1359,7 @@ async function bookApi(req, env, user, path) {
     const key = gh.property + "|" + guestKey({guest: String(b.guest || ""), check_in: String(b.check_in || "")});
     const x = (await readSet(env, "bookings")).rows.find((r) => r.property === gh.property && autoKey(r) === key && r.status === "Confirmed");
     if (!x) return json({error: "Only confirmed stays have a voucher."}, 404);
-    const row = Object.assign({}, x); await ghCodes(env, [row]); const t = stayTrip(row, client, gh); delete t.cc; delete t.bcc;
+    const row = (await withContacts(env, client.id, [Object.assign({}, x)]))[0]; await ghCodes(env, [row]); const t = stayTrip(row, client, gh); delete t.cc; delete t.bcc;
     const pol = await cxlPolicy(env, gh, t).catch(() => null); t.cancel_policy = pol ? pol.line : "";
     return json({trip: t}); }
   if (!user.book) return json({error: "You can't book rooms yet. Ask your admin to switch on Book rooms for you."}, 403);

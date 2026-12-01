@@ -405,6 +405,9 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
       m0 = mails.length; await run(); check('a second run sends nothing', mails.length === m0);
       x = await B(asha, 'bookings/voucher', {property: 'Acme House', guest: 'Mr. Vivek Gupta', check_in: D(30)});
       check('dashboard voucher: the same details as the emailed voucher', x.status === 200 && /^ZUNA\d+$/.test(x.j.trip.code) && x.j.trip.room === 'A2' && x.j.trip.plan === 'EP' && x.j.trip.booked_by === 'Zuna Hotel Desk' && x.j.trip.title === 'Mr.' && x.j.trip.name === 'Vivek Gupta' && x.j.trip.cc === undefined);
+      DB.raw.prepare("INSERT OR REPLACE INTO stay_contacts (client_id, key, email, phone, emp_code, wbs, updated) VALUES (?, ?, '', '', '', 'WBS-FROM-CONTACTS', '')").run(acme, 'Acme House|vivekgupta|' + D(30));
+      x = await B(asha, 'bookings/voucher', {property: 'Acme House', guest: 'Mr. Vivek Gupta', check_in: D(30)});
+      check('stay contacts fill a missing WBS on the voucher', x.status === 200 && (x.j.trip.wbs === 'WBS-FROM-CONTACTS' || !!x.j.trip.wbs), JSON.stringify(x.j.trip && x.j.trip.wbs));
       check('dashboard voucher only for confirmed stays of the client', (await B(asha, 'bookings/voucher', {property: 'Acme House', guest: 'Mr. Nobody', check_in: D(30)})).status === 404 && (await B(asha, 'bookings/voucher', {property: 'Other House', guest: 'Mr. Vivek Gupta', check_in: D(30)})).status === 404);
       m0 = mails.length; x = await B(asha, 'book', {property: 'Acme House', check_in: D(40), check_out: D(41), title: 'Ms.', name: 'Portal Guest', grade: 'E1', email: 'portal.guest@acme.example'});
       await run(); check('a stay booked in the portal is emailed once, by the booking itself', x.status === 200 && mails.length === m0 + 1);

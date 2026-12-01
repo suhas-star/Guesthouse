@@ -385,7 +385,8 @@
     y -= 52; T(M, y, (t.kind === 'hotel' ? 'Hotel' : 'Guest house') + ' booking voucher', 15, true); TR(W - M, y, client.legal_name || client.name || '', 9, false, MUTED);
     y -= 14; T(M, y, 'Issued by Zuna Hotel Desk on behalf of ' + (client.name || 'the client') + '. Please show this voucher at check-in.', 8.8, false, MUTED);
     // ticket
-    const CT = y - 18, CH = 218, CB = CT - CH, SW = 150, SX = W - M - SW;
+    const addrN = Math.max(1, Math.min(2, fitLines(p.address || '', W - 2 * M - 150 - 46, 8.6, false).length));   // card grows with a two-line address
+    const CT = y - 18, CH = 232 + (addrN - 1) * 11, CB = CT - CH, SW = 150, SX = W - M - SW;
     RR(M + 1.5, CB - 3, W - 2 * M, CH, 12, [0.902, 0.886, 0.957]);   // soft shadow
     ops.push('q ' + rr(M, CB, W - 2 * M, CH, 12) + ' W n'); R(M, CB, W - 2 * M, CH, WHITE); R(SX, CB, SW, CH, INK); ops.push('Q');
     Ln(SX, CB + 10, SX, CT - 10, [0.255, 0.18, 0.553], 1.1, '3 3');   // perforation: a soft indigo dash on the stub circle(SX, CT, 8, BG); circle(SX, CB, 8, BG);

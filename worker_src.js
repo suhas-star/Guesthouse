@@ -879,7 +879,7 @@ async function backupList(env) {
    One row for every change made through the portal (and every sign-in): who, when, what, on which client, from which IP.
    Written after the request has been handled; reads (lists, quotes, previews) are not logged. Secrets and files are never stored. */
 const AUDIT_READS = new Set(["/api/admin/state", "/api/admin/quote", "/api/admin/tx/preview", "/api/admin/tx/stored", "/api/admin/tx/uploads", "/api/admin/tx/file", "/api/admin/backups", "/api/admin/backup/download", "/api/admin/audit",
-  "/api/manage/state", "/api/admin/overview", "/api/admin/sync/state", "/api/admin/sync/test", "/api/admin/automail/log", "/api/tx/voucher", "/api/book/avail", "/api/book/quote", "/api/book/cancel/preview", "/api/trips", "/api/bookings", "/api/guests", "/api/tx"]);
+  "/api/manage/state", "/api/admin/overview", "/api/admin/sync/state", "/api/admin/sync/test", "/api/admin/automail/log", "/api/tx/voucher", "/api/book/avail", "/api/book/quote", "/api/book/cancel/preview", "/api/trips", "/api/bookings", "/api/bookings/voucher", "/api/guests", "/api/tx"]);
 const AUDIT_LABEL = {"/api/login": "Signed in", "/api/forgot": "Asked for a password reset code", "/api/reset": "Reset own password", "/api/vouchers": "Hotel Desk update",
   "/api/book": "Booked a stay", "/api/book/update": "Changed a booking", "/api/book/cancel": "Cancelled a booking", "/api/book/resend": "Sent the booking email",
   "/api/admin/rate": "Saved a rate", "/api/admin/block": "Saved blackout dates", "/api/admin/svc": "Changed the service charge", "/api/admin/cancel": "Saved a cancellation policy", "/api/admin/bulk": "Bulk update",
@@ -1336,6 +1336,15 @@ async function bookApi(req, env, user, path) {
     const client = await bookClient(env, cid); if (!client) return json({error: "No client."}, 404);
     const names = new Set((await clientGuestHouses(env, client, false)).map((g) => g.property)), bk = await readSet(env, "bookings");
     const rows = bk.rows.filter((x) => names.has(x.property) && x.status !== "Cancelled"); await ghCodes(env, rows); return json({bookings: rows}); }
+  if (path === "/api/bookings/voucher") {   // the voucher of any Confirmed guest house stay: the same details as the automatic email's voucher
+    const client = await bookClient(env, cid); if (!client) return json({error: "No client."}, 404);
+    const ghs = await clientGuestHouses(env, client, true), gh = ghs.find((g) => g.property === clean(b.property, 120)); if (!gh) return json({error: "Stay not found."}, 404);
+    const key = gh.property + "|" + guestKey({guest: String(b.guest || ""), check_in: String(b.check_in || "")});
+    const x = (await readSet(env, "bookings")).rows.find((r) => r.property === gh.property && autoKey(r) === key && r.status === "Confirmed");
+    if (!x) return json({error: "Only confirmed stays have a voucher."}, 404);
+    const row = Object.assign({}, x); await ghCodes(env, [row]); const t = stayTrip(row, client, gh); delete t.cc; delete t.bcc;
+    const pol = await cxlPolicy(env, gh, t).catch(() => null); t.cancel_policy = pol ? pol.line : "";
+    return json({trip: t}); }
   if (!user.book) return json({error: "You can't book rooms yet. Ask your admin to switch on Book rooms for you."}, 403);
   if (path === "/api/guests") { const client = await bookClient(env, cid); if (!client) return json({error: "No client."}, 404); return json({guests: await findGuests(env, client, b.q)}); }
   if (path === "/api/book/avail") { const client = await bookClient(env, cid); if (!client) return json({error: "No such client."}, 404);

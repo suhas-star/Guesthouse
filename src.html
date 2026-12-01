@@ -416,11 +416,20 @@ const nightDrawer = (n, p0) => { const PP = p0 || P();
   if (n.declined.length) { box.appendChild(h('p', 'text-sm font-semibold text-amber-700', 'Requests declined by property')); const ul = h('ul', 'rounded-xl ring-1 ring-amber-200 divide-y divide-amber-100 overflow-hidden -mt-3'); n.declined.forEach((g) => ul.appendChild(guestItem(g))); box.appendChild(ul); }
   openDrawer(fFull(n.night), PP.property + ' · ' + PP.city, box);
 };
+// voucher of a guest house stay: the server sends the same details it puts in the automatic booking email, drawn here like a portal booking's voucher
+const stayVoucher = async (b, btn) => { if (!window.__ltm || !window.__ltm.voucher) { toast('Voucher download is not ready yet. Reload the page.', true); return; }
+  btn.disabled = true;
+  try { const r = await fetch('/api/bookings/voucher', {method: 'POST', headers: {'content-type': 'application/json'}, credentials: 'same-origin', body: JSON.stringify({client_id: DATA.client && DATA.client.id, property: b.property, guest: b.guest, check_in: b.check_in})});
+    const j = await r.json().catch(() => ({})); if (!r.ok || !j.trip) throw new Error(j.error || 'Could not make the voucher. Try again.');
+    window.__ltm.voucher(j.trip, props.find((p) => p.property === b.property) || {}, DATA.client || {}); }
+  catch (e) { toast(e.message || 'Could not make the voucher. Try again.', true); }
+  btn.disabled = false; };
 const bookingDrawer = (b) => {
   const st = stateOf(b), box = h('div', 'space-y-5');
   const top = h('div', 'flex items-center gap-3'); top.appendChild(avatar(b.guest, 'w-12 h-12 text-base')); const t = h('div', 'space-y-1'); t.appendChild(badge(st)); t.appendChild(h('p', 'text-xs text-zuna-500', b.property)); top.appendChild(t); box.appendChild(top);
   box.appendChild(stat3([[fShort(b.check_in), 'Check-in'], [fShort(b.check_out), 'Check-out'], [b.nights, +b.nights === 1 ? 'Night' : 'Nights']]));
   if (b._clash.length) box.insertBefore(warnBox('Mixed-gender room sharing', clashText(b) + '. ' + RULE), box.firstChild);
+  if (b.status === 'Confirmed') { const v = h('button', 'btn w-full justify-center !py-2'); v.type = 'button'; v.appendChild(icon('download', 'w-4 h-4 shrink-0')); v.appendChild(document.createTextNode('Download voucher')); v.onclick = () => stayVoucher(b, v); box.appendChild(v); }
   box.appendChild(kv([['Booking code', b.booking_code], ['Gender', b._g], ['Occupancy', b._occ + (b._mates.length ? ' · with ' + b._mates.map((o) => cleanName(o.guest) + ' (' + o._g + ')').join(', ') : '')], ['Grade', b.grade], ['Base location', b.base], ['Room', b.room], ['Concur TR', b.concur_tr], ['Remarks', b.note]]));
   openDrawer(cleanName(b.guest), fFull(b.check_in) + ' → ' + fShort(b.check_out), box);
 };

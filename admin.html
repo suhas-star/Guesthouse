@@ -143,6 +143,10 @@ ZUI.auto(document.body); ZUI.clickables(document.body); $('#mClose').onclick = c
 const toDataUrl = (file, max, png) => new Promise((res, rej) => { const fr = new FileReader(); fr.onerror = rej; fr.onload = () => { const img = new Image(); img.onerror = () => rej(new Error('Not an image')); img.onload = () => {
   const sc = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc);
   const x = c.getContext('2d'); if (!png) { x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); } x.drawImage(img, 0, 0, c.width, c.height); res(c.toDataURL(png ? 'image/png' : 'image/jpeg', .82)); }; img.src = fr.result; }; fr.readAsDataURL(file); });
+// a logo as a JPEG on the voucher header colour, for vouchers the server makes ({w, h, data: base64}); same drawing as the portal's own voucher
+const voucherJpeg = (src) => new Promise((res) => { const img = new Image(); img.onerror = () => res(null); img.onload = () => { try {
+  const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; const x = c.getContext('2d'); x.fillStyle = '#f4f2fb'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0);
+  res({w: c.width, h: c.height, data: c.toDataURL('image/jpeg', 0.95).split(',')[1]}); } catch (e) { res(null); } }; img.src = src; });
 const field = (label, input, cls) => { const w = h(['INPUT', 'TEXTAREA'].includes(input.tagName) ? 'label' : 'div', 'block ' + (cls || '')); w.appendChild(h('span', 'lbl', label)); w.appendChild(input);
   if (w.tagName === 'DIV') { const ctl = input.matches('input, select, textarea, button') ? input : input.querySelector('input, select, textarea'); if (ctl && !ctl.getAttribute('aria-label')) ctl.setAttribute('aria-label', label); if (input.tagName === 'SELECT') setTimeout(() => input._zd && input._zd.setAttribute('aria-label', label + ': ' + (input.options[input.selectedIndex] || {}).textContent), 0); }
   return w; };
@@ -1182,7 +1186,7 @@ const renderSettings = (D, c) => {
     const lg = h('div', 'flex flex-wrap items-center gap-4'); const pv = h('div', 'logo-box w-40 h-20 rounded-xl bg-white ring-1 ring-zuna-100 grid place-items-center overflow-hidden'); if (c.logo) { const i = h('img', 'max-h-14 max-w-36 object-contain'); i.src = c.logo; i.alt = c.name + ' logo'; pv.appendChild(i); } else pv.appendChild(h('span', 'text-xs text-zuna-400', 'No logo'));
     const up = ib('label', 'btn cursor-pointer focus-within:ring-mint-500', c.logo ? 'Replace logo' : 'Upload logo', 'upload'); const fi = h('input', 'sr-only'); fi.type = 'file'; fi.accept = 'image/png,image/jpeg,image/webp'; fi.setAttribute('aria-label', 'Client logo'); up.appendChild(fi);
     const prog = h('div', 'w-56'); const send = async (F) => { if (!F || !/^image\//.test(F.type)) { toast('Use a PNG, JPG or WEBP image.', true); return; } const r = progressRow(F.name); prog.replaceChildren(r.el);
-      try { await apiUp('client/logo', {client_id: c.id, data_url: await toDataUrl(F, 600, true)}, (f) => r.set(f)); r.done(true); toast('Logo updated'); setTimeout(() => load(true), 400); } catch (er) { r.done(false); toast(er.message, true); } };
+      try { const du = await toDataUrl(F, 600, true); await apiUp('client/logo', {client_id: c.id, data_url: du, logo_jpeg: await voucherJpeg(du)}, (f) => r.set(f)); r.done(true); toast('Logo updated'); setTimeout(() => load(true), 400); } catch (er) { r.done(false); toast(er.message, true); } };
     fi.onchange = () => send(fi.files[0]); lg.classList.add('dz', 'rounded-2xl', 'border-2', 'border-dashed', 'border-transparent', 'p-2', '-m-2', 'transition-colors'); dropZone(lg, (fs) => send(fs[0]));
     const lt = h('div', 'text-xs text-zuna-500'); lt.append(up, h('p', 'mt-1.5', 'PNG, JPG or WEBP · or drop an image here')); lg.append(pv, lt, prog);
     body.appendChild(sec('Logo', "Shown in the client's dashboard, sign-in and vouchers.", lg));
@@ -1216,8 +1220,41 @@ const renderSettings = (D, c) => {
 
   if (view === 'emails') {
     const g = h('div', 'grid gap-4'); g.append(field('Default CC', bind(inp('', 'e.g. travel.desk@zuna.ai, admin@client.com'), 'cc')), field('Default BCC', bind(inp('', 'e.g. records@zuna.ai'), 'bcc')));
-    body.appendChild(sec('Copies of every booking email', 'Sent on every booking, change and cancellation for this client. Separate several addresses with commas. Clients never see these.', g)); }
+    body.appendChild(sec('Copies of every booking email', 'Sent on every booking, change and cancellation for this client. Separate several addresses with commas. Clients never see these.', g));
+    renderAutoMail(body, c, sec); }
   ref();
+};
+
+// automatic "Booking confirmed" emails for guest house stays: the switch (applied at once) and the last 50 emails
+const AM = {st: {}};
+const renderAutoMail = (body, c, sec) => {
+  const sw = switchEl('Email guest house confirmations automatically', !!c.auto_gh_mail);
+  sw.input.addEventListener('change', async () => { const on = sw.input.checked;
+    if (on && !(await ZUI.confirm({title: 'Email confirmations automatically?', message: ['Every guest house stay of ' + c.name + ' confirmed from now on gets the "Booking confirmed" email with the voucher, and the guest house gets a "Booking acknowledged" email.', 'Bookings already in the portal are not emailed.'], ok: 'Switch on', tone: 'primary'}))) { sw.input.checked = false; return; }
+    try { const r = await api('automail', {client_id: c.id, on}); c.auto_gh_mail = on; toast(on ? 'Automatic emails on · ' + r.baselined + (r.baselined === 1 ? ' existing stay' : ' existing stays') + ' not emailed' : 'Automatic emails off'); paint(); }
+    catch (er) { sw.input.checked = !on; toast(er.message, true); } });
+  const aw = h('div', 'space-y-2'); aw.append(sw, h('p', 'text-xs text-zuna-500 leading-relaxed', 'Checked every 15 minutes. The guest is emailed as soon as the stay has their email address; without one, the email goes to the copies above 2 days before check-in. The default CC and BCC get a copy.'));
+  body.appendChild(sec('Automatic emails', 'For stays added by Zuna or from guest house updates. Stays booked in the portal are emailed when they are booked.', aw));
+  const lw = h('div', 'min-w-0'); lw.appendChild(ZUI.skel('rows', 3)); body.appendChild(sec('Recent automatic emails', 'The last 50, newest first. Times are IST.', lw));
+  const ST = {sent: ['Sent', 'bg-mint-50 text-mint-700 ring-1 ring-mint-200'], failed: ['Failed', 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'], 'no email address': ['No email address', 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'], sending: ['Sending', 'bg-zuna-50 text-zuna-600 ring-1 ring-zuna-100']};
+  const st = AM.st[c.id] = AM.st[c.id] || {sort: {k: 'at', dir: -1}, page: 1};
+  const paint = async () => { let j; try { j = await api('automail/log', {client_id: c.id}); } catch (er) { lw.replaceChildren(h('p', 'text-sm text-rose-700', er.message)); return; }
+    if (!lw.isConnected) return;
+    const notes = h('div', 'space-y-1 mb-2');
+    if (!j.mail) notes.appendChild(h('p', 'text-xs font-semibold text-amber-800', 'Email is not set up on the server, so nothing is sent yet.'));
+    if (c.logo && !j.voucher_logo) notes.appendChild(h('p', 'text-xs text-zuna-500', 'Preparing the client logo for vouchers…'));
+    const again = (r) => { if (!['failed', 'no email address', 'sending'].includes(r.status)) return h('span'); const b = ib('button', 'btn !py-1 text-xs', 'Send again', 'send'); b.type = 'button';
+      b.onclick = async () => { b.disabled = true; try { const x = await api('automail/resend', {client_id: c.id, key: r.key, kind: r.kind}); toast('Email sent'); paint(); } catch (er) { toast(er.message, true); paint(); } }; return b; };
+    const who = (r) => { const d = h('div'); d.append(h('p', 'font-semibold', r.guest || '—'), h('p', 'text-xs text-zuna-500', r.kind === 'operator' ? 'To the guest house' : 'To the guest')); return d; };
+    const to = (r) => { const d = h('div', 'max-w-[16rem]'); d.append(h('p', 'truncate', r.to_addr || '—')); if (r.cc_addr) d.appendChild(h('p', 'text-xs text-zuna-500 truncate', 'CC ' + r.cc_addr)); d.title = [r.to_addr, r.cc_addr && 'CC ' + r.cc_addr, r.result].filter(Boolean).join('\n'); return d; };
+    const cols = [{k: 'guest', label: 'Guest', sort: (r) => r.guest, render: who}, {k: 'gh', label: 'Guest house', sort: (r) => r.property, render: (r) => r.property},
+      {k: 'dates', label: 'Dates', sort: (r) => r.check_in, td: 'whitespace-nowrap tabular-nums', render: (r) => fD(r.check_in) + ' – ' + fD(r.check_out)}, {k: 'to', label: 'To', render: to},
+      {k: 'status', label: 'Status', sort: (r) => r.status, render: (r) => { const x = ST[r.status] || [r.status, 'bg-zuna-50 text-zuna-600']; const bd = badge(x[0], x[1]); if (r.tries > 1) bd.title = r.tries + ' tries'; return bd; }},
+      {k: 'at', label: 'Time (IST)', sort: (r) => r.sent_at || r.created, td: 'whitespace-nowrap tabular-nums text-zuna-600', render: (r) => istTime(r.sent_at || r.created)}, {k: 'act', label: '', actions: true, render: again}];
+    lw.replaceChildren(notes, dataTable({cols, rows: j.rows, st, pageSize: 10, noun: 'emails', empty: c.auto_gh_mail ? 'No automatic emails yet.' : 'Automatic emails are off.'})); };
+  paint();
+  // a logo uploaded before vouchers were made on the server: make its voucher copy now
+  if (c.logo && !c.voucher_logo) voucherJpeg(c.logo).then((j) => j && api('client/voucher-logo', {client_id: c.id, logo_jpeg: j})).then((r) => { if (r) { c.voucher_logo = true; paint(); } }).catch(() => null);
 };
 
 function newClient() { const f = h('div', 'space-y-3'); const n = inp('', 'e.g. LTM'); f.appendChild(field('Client name', n)); f.appendChild(h('p', 'text-xs text-zuna-500', 'You can add the logo, guest houses and users next.'));

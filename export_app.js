@@ -353,7 +353,8 @@
     return w * size / 1000 + (cs || 0) * Math.max(0, s.length - 1); };
   const fitLines = (t, width, size, bold) => { const words = ascii(t).split(/\s+/).filter(Boolean), out = []; let cur = '';
     words.forEach((w) => { const n = cur ? cur + ' ' + w : w; if (tw(n, size, bold) > width && cur) { out.push(cur); cur = w; } else cur = n; }); if (cur) out.push(cur); return out.length ? out : ['']; };
-  const voucherPdf = (t, p, client) => {
+  // logos: {zuna: {w, h, data}, client: {...}} JPEGs made beforehand (the server has no page to draw from); otherwise the page's own images
+  const voucherPdf = (t, p, client, logos) => {
     const W = 595, H = 842, M = 36, ops = [];
     const BG = [0.957, 0.949, 0.984], WHITE = [1, 1, 1], MUTED = [0.416, 0.388, 0.565], LINE = [0.902, 0.886, 0.965], LAV = [0.663, 0.608, 0.863], MINT_D = [0.004, 0.533, 0.361], ROSE = [0.784, 0.196, 0.227];
     const cancelled = t.status === 'Cancelled';
@@ -372,8 +373,8 @@
     const short = (d) => { if (!d) return '-'; const x = new Date(String(d).slice(0, 10) + 'T00:00:00Z'); return x.getUTCDate() + ' ' + MON[x.getUTCMonth()] + ' ' + x.getUTCFullYear(); };
     const nights = Math.round((Date.parse(t.check_out) - Date.parse(t.check_in)) / 864e5);
     // logos: Zuna on the left, the client on the right
-    const imgs = [], zi = document.getElementById('zunaLogo'), ci = document.querySelector('[data-logo]');
-    const zj = zi && zi.complete && zi.naturalWidth ? logoJpeg(zi, '#f4f2fb') : null, cj = ci && ci.complete && ci.naturalWidth ? logoJpeg(ci, '#f4f2fb') : null;
+    const imgs = [], zi = logos ? null : document.getElementById('zunaLogo'), ci = logos ? null : document.querySelector('[data-logo]');
+    const zj = logos ? logos.zuna || null : zi && zi.complete && zi.naturalWidth ? logoJpeg(zi, '#f4f2fb') : null, cj = logos ? logos.client || null : ci && ci.complete && ci.naturalWidth ? logoJpeg(ci, '#f4f2fb') : null;
     if (zj) imgs.push(zj); if (cj) imgs.push(cj);
     const img = (k, x, y, h, right) => { const im = imgs[k]; const w = Math.min(130, im.w * h / im.h); ops.push('q ' + w.toFixed(2) + ' 0 0 ' + h + ' ' + (right ? x - w : x).toFixed(2) + ' ' + y.toFixed(2) + ' cm /Im' + k + ' Do Q'); };
     R(0, 0, W, H, BG);
@@ -445,7 +446,7 @@
     Ln(M, 46, W - M, 46, LINE, 0.7); T(M, 32, 'System-generated voucher. No signature required.', 7.5, false, MUTED); TR(W - M, 32, 'Zuna Hotel Desk  -  Zuna Travel Solutions  -  hotel@zuna.ai', 7.5, false, MUTED);
     return pdfBlob([ops], imgs, W, H, typeof PDF_FONT !== 'undefined' ? PDF_FONT : null, [links]);
   };
-  L.voucherFile = (t, p, client) => ({filename: 'Voucher-' + (t.code || 'booking') + '-' + slug(String(t.name || t.guest || '')).slice(0, 30) + '.pdf', data: voucherPdf(t, p || {}, client || {})});
+  L.voucherFile = (t, p, client, logos) => ({filename: 'Voucher-' + (t.code || 'booking') + '-' + slug(String(t.name || t.guest || '')).slice(0, 30) + '.pdf', data: voucherPdf(t, p || {}, client || {}, logos)});
   L.voucher = (t, p, client) => { try { dl({filename: 'Voucher-' + (t.code || 'booking') + '-' + slug(String(t.name || t.guest || '')).slice(0, 30) + '.pdf', data: voucherPdf(t, p || {}, client || {})}); } catch (e) { L.toast('Could not make the voucher. Try again.'); } };
   L.weeklyReport = weeklyReport;
   // hotel bookings: the filtered rows in the transaction report's own column layout

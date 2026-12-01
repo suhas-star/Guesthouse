@@ -19,6 +19,11 @@ open('preview.html','w').write(app.replace('__USER__',json.dumps({'name':'Suhas'
 lg=open('login.html').read().replace('<!--__FAVICON__-->',FAV).replace('</body>',open('cursor_ring.html').read().replace('__ZR_UNTIL__','')+'</body>',1).replace('/*__CSS__*/',css).replace('__ZUNA__',logos[0]).replace('__LTM__',ltm).replace('__DOTS__',open('dots.json').read())
 open('login_page.html','w').write(lg)
 w=open('worker_src.js').read()
+# the booking voucher is also made on the server (automatic booking emails): export_app.js (with the font), inlined here with
+# stand-ins for the page objects its top level touches; Workers can't eval code, so it has to be part of the script
+VK='() => { const window = {__ltm: {toast() {}}}, document = {querySelectorAll: () => [], getElementById: () => null, querySelector: () => null, addEventListener() {}}; const REPORT_DATE = "";\n'+exp+'\nreturn window.__ltm; }'
+for a,b in (('const VOUCHER_KIT = null;','const VOUCHER_KIT = '+VK+';'),('const ZUNA_VOUCHER_LOGO = null;','const ZUNA_VOUCHER_LOGO = '+open('assets/zuna_logo_voucher.json').read().strip()+';')):
+  assert w.count(a)==1, a; w=w.replace(a,b)
 adm=open('admin.html').read().replace('<!--__FAVICON__-->',FAV).replace('/*__UIKIT__*/',open('ui_kit.js').read()).replace('__ICONS__',icons).replace('/*__CSS__*/',css).replace('__ZUNA__',logos[0])
 open('admin_page.html','w').write(adm.replace('__ME__',json.dumps({'name':'Suhas','email':'suhas@zuna.ai'})).replace('__STATE__','null'))
 err=open('errors.html').read().replace('<!--__FAVICON__-->',FAV).replace('</body>',open('cursor_ring.html').read().replace('__ZR_UNTIL__','')+'</body>',1).replace('/*__CSS__*/',css).replace('__ZUNA__',logos[0])

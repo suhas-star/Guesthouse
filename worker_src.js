@@ -476,6 +476,28 @@ async function adminState(env, user) {
       bookings: bk.rows.filter((x) => names.has(x.property) && x.status !== "Cancelled").map((x) => Object.assign({}, x, {manual: manualKeys.has(guestKey(x))}, src(x))), ...(await ratesState(env, guesthouses.map((g) => g.id)))}; }));
   return {clients: out, me: user.email};
 }
+// ---- admin overview: today at a glance for one client (stays, rooms, documents, hotel bookings, live sync, held duplicates) ----
+async function adminOverview(env, b) {
+  await ensureSchema(env);
+  const cid = +b.client_id, c = cid ? await env.DB.prepare("SELECT id, name, grades FROM clients WHERE id = ?").bind(cid).first() : null;
+  if (!c) return json({error: "No such client."}, 404);
+  const today = istToday(), month = today.slice(0, 7), ghs = await clientGuestHouses(env, c, true), names = new Set(ghs.map((g) => g.property)), live = ghs.filter((g) => g.status === "Live");
+  const rows = (await readSet(env, "bookings")).rows.filter((x) => names.has(x.property) && x.status === "Confirmed");
+  const nm = (x) => String(x.guest || "").replace(/^(mr|ms|mrs|miss|dr)\.?\s+/i, "");
+  const ci = rows.filter((x) => x.check_in === today), co = rows.filter((x) => x.check_out === today), inh = rows.filter((x) => x.check_in <= today && x.check_out > today);
+  const un = rows.filter((x) => x.check_out > today && !/^\d/.test(String(x.room || ""))).sort((x, y) => String(x.check_in).localeCompare(String(y.check_in)));
+  const docs = ghs.flatMap((g) => (g.documents || []).map((d) => ({gh: g.property, title: d.title, expires: d.expires, days_left: d.days_left}))).filter((d) => d.days_left != null && d.days_left <= 30).sort((x, y) => x.days_left - y.days_left);
+  const {results: tx} = await env.DB.prepare("SELECT status, row FROM transactions WHERE client_id = ? AND booked >= ? AND booked <= ? AND (held IS NULL OR held = 0)").bind(cid, month + "-01", month + "-31").all();
+  const amt = (v) => +String(v == null ? "" : v).replace(/,/g, "") || 0, net = tx.reduce((t, r) => t + amt(jparse(r.row, {})["Net Amount Charged"]), 0);
+  const held = await env.DB.prepare("SELECT COUNT(*) AS n FROM transactions WHERE client_id = ? AND held = 1").bind(cid).first(), sc = await syncCfg(env, cid);
+  return json({today, checkins: {count: ci.length, names: ci.map(nm)}, checkouts: {count: co.length, names: co.map(nm)},
+    inhouse: {count: inh.length, rooms: new Set(inh.map((x) => x.property + "|" + (/^\d/.test(String(x.room || "")) ? x.room : nm(x)))).size, houses: live.length, total_rooms: live.reduce((t, g) => t + (+g.rooms || 0), 0)},
+    unassigned: {count: un.length, next: un[0] ? un[0].check_in : null},
+    docs: {expiring: docs.filter((d) => d.days_left >= 0).length, expired: docs.filter((d) => d.days_left < 0).length, items: docs.slice(0, 5)},
+    hotel: {month, count: tx.length, net: Math.round(net * 100) / 100, cancelled: tx.filter((r) => /cancel/i.test(r.status || "")).length},
+    sync: {ready: syncReady(sc), enabled: !!sc.enabled, last_ok: sc.last_ok || null, last_run: sc.last_run || null, last_error: sc.last_error || null},
+    held: held ? held.n : 0});
+}
 // ---- guest house documents (agreements, licences…) ----
 const DOC_TYPES = ["Lease agreement", "Service agreement", "Trade licence", "Fire NOC", "Police verification", "FSSAI licence", "GST registration", "Insurance", "Property tax receipt", "Other"];
 const daysLeft = (d) => d ? Math.round((Date.parse(d) - Date.parse(istToday())) / 864e5) : null;
@@ -852,7 +874,7 @@ async function backupList(env) {
    One row for every change made through the portal (and every sign-in): who, when, what, on which client, from which IP.
    Written after the request has been handled; reads (lists, quotes, previews) are not logged. Secrets and files are never stored. */
 const AUDIT_READS = new Set(["/api/admin/state", "/api/admin/quote", "/api/admin/tx/preview", "/api/admin/tx/stored", "/api/admin/tx/uploads", "/api/admin/tx/file", "/api/admin/backups", "/api/admin/backup/download", "/api/admin/audit",
-  "/api/manage/state", "/api/admin/sync/state", "/api/admin/sync/test", "/api/tx/voucher", "/api/book/avail", "/api/book/quote", "/api/book/cancel/preview", "/api/trips", "/api/bookings", "/api/guests", "/api/tx"]);
+  "/api/manage/state", "/api/admin/overview", "/api/admin/sync/state", "/api/admin/sync/test", "/api/tx/voucher", "/api/book/avail", "/api/book/quote", "/api/book/cancel/preview", "/api/trips", "/api/bookings", "/api/guests", "/api/tx"]);
 const AUDIT_LABEL = {"/api/login": "Signed in", "/api/forgot": "Asked for a password reset code", "/api/reset": "Reset own password", "/api/vouchers": "Hotel Desk update",
   "/api/book": "Booked a stay", "/api/book/update": "Changed a booking", "/api/book/cancel": "Cancelled a booking", "/api/book/resend": "Sent the booking email",
   "/api/admin/rate": "Saved a rate", "/api/admin/block": "Saved blackout dates", "/api/admin/svc": "Changed the service charge", "/api/admin/cancel": "Saved a cancellation policy", "/api/admin/bulk": "Bulk update",
@@ -1314,8 +1336,9 @@ async function txList(env, cid, b) {
   w.push("(held IS NULL OR held = 0)");   // possible duplicates stay hidden until an admin keeps them
   const {results} = await env.DB.prepare("SELECT row FROM transactions WHERE " + w.join(" AND ") + " ORDER BY booked DESC, code LIMIT 10001").bind(...args).all();
   const last = await env.DB.prepare("SELECT at FROM tx_uploads WHERE client_id = ? AND undone IS NULL ORDER BY id DESC LIMIT 1").bind(cid).first();
-  const live = syncReady(await syncCfg(env, cid));
-  return json({rows: results.slice(0, 10000).map((x) => JSON.parse(x.row)), more: results.length > 10000, updated: last ? last.at : null, cols: TX_COLS, live: !!live});
+  const sc = await syncCfg(env, cid), live = syncReady(sc);
+  // updated: last report upload; synced: last successful live sync (the dashboard shows "Live · updated …" when set up)
+  return json({rows: results.slice(0, 10000).map((x) => JSON.parse(x.row)), more: results.length > 10000, updated: last ? last.at : null, cols: TX_COLS, live: !!live, synced: live ? sc.last_ok || null : null});
 }
 
 // ---------- live hotel sync: the partner's bookings API, called through Zuna's fixed-IP relay ----------
@@ -1526,6 +1549,7 @@ async function adminApi(req, env, user, path) {
         const v = await env.BACKUPS.get(b.key, "arrayBuffer"); if (!v) return json({error: "Backup not found."}, 404);
         return new Response(v, {headers: {"content-type": "application/gzip", "content-disposition": 'attachment; filename="' + b.key.slice(7) + '"', "cache-control": "no-store"}}); }
       case "/api/admin/audit": return json(await auditList(env, b));
+      case "/api/admin/overview": return adminOverview(env, b);
       case "/api/admin/rate":
       case "/api/admin/block":
       case "/api/admin/quote":

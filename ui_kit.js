@@ -308,7 +308,7 @@ html.dark .zc-list{background:rgba(245,158,11,.13);color:#fcd34d;box-shadow:inse
       hint = el('p', 'zc-hint', 'Press and hold to confirm'); foot.appendChild(hint); }
     foot.append(no, yes);
     card.append(body, foot); ov.appendChild(card); document.body.appendChild(ov);
-    const done = (v) => { document.removeEventListener('keydown', kd, true); ov.remove(); if (prev && prev.focus) prev.focus(); res(v); };
+    const done = (v) => { document.removeEventListener('keydown', kd, true); if (calm()) ov.remove(); else { ov.classList.add('zc-out'); ov.style.pointerEvents = 'none'; setTimeout(() => ov.remove(), 150); } if (prev && prev.focus) prev.focus(); res(v); };   // eases out
     const kd = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } else if (e.key === 'Tab') { e.preventDefault(); (document.activeElement === yes ? no : yes).focus(); } };
     document.addEventListener('keydown', kd, true); no.onclick = () => done(false); ov.onmousedown = (e) => { if (e.target === ov) done(false); };
     if (!o.hold) yes.onclick = () => done(true);
@@ -432,5 +432,70 @@ html.dark .zc-list{background:rgba(245,158,11,.13);color:#fcd34d;box-shadow:inse
         out[i] = t === 's' ? (ss[+(v && v.textContent)] ?? '') : t === 'inlineStr' ? [...c.getElementsByTagName('t')].map((x) => x.textContent).join('') : t === 'str' || t === 'e' ? (v ? v.textContent : '') : t === 'b' ? (v && v.textContent === '1') : v ? (isNaN(+v.textContent) ? v.textContent : +v.textContent) : ''; }
       for (let i = 0; i < out.length; i++) if (out[i] === undefined) out[i] = ''; return out; });
     return {header: grid[0] || [], rows: grid.slice(1)}; }
-  return {show, close, key, isOpen, select, auto, noFill, chevron, art, confirm, clickables, busy, theme, celebrate, tilt, toast, gauge, stagger, shimmer, carousel, pullRefresh, readSheet};
+  // ---- loading placeholders: shimmering shapes in the layout of what is coming (static when motion is reduced) ----
+  const bar = (w, hgt, cls) => { const b = el('span', 'zsk-b' + (cls ? ' ' + cls : '')); b.style.width = w; if (hgt) b.style.height = hgt; return b; };
+  function skelRow(i) { const r = el('div', 'zsk-row'); r.append(bar('32px', '32px', 'zsk-c'));
+    const m = el('div', 'zsk-m'); m.append(bar((52 + (i * 17) % 30) + '%', '11px'), bar((28 + (i * 23) % 22) + '%', '9px')); r.append(m, bar('64px', '20px', 'zsk-p')); return r; }
+  // kind: 'rows' (list / table lines), 'cards' (KPI tiles), 'chart' (bar chart), 'tiles' (admin overview)
+  function skel(kind, n) { const w = el('div', 'zsk zsk-' + kind); w.setAttribute('aria-hidden', 'true');
+    if (kind === 'rows') for (let i = 0; i < (n || 5); i++) w.appendChild(skelRow(i));
+    else if (kind === 'chart') { const g = el('div', 'zsk-bars'); for (let i = 0; i < (n || 18); i++) g.appendChild(bar('100%', (30 + ((i * 37) % 60)) + '%')); w.appendChild(g); }
+    else for (let i = 0; i < (n || 6); i++) { const c = el('div', 'zsk-card'); c.append(bar('46%', '10px'), bar('62%', kind === 'tiles' ? '26px' : '22px'), bar('70%', '9px')); w.appendChild(c); }
+    return w; }
+  // the same shapes inside a table body (one full-width cell per line)
+  function skelRows(tbody, n, cols) { tbody.replaceChildren(); for (let i = 0; i < (n || 5); i++) { const tr = el('tr', 'zsk-tr'); const td = el('td', 'zsk-td'); td.colSpan = cols || 1; td.appendChild(skelRow(i)); tr.appendChild(td); tbody.appendChild(tr); }
+    tbody.setAttribute('aria-busy', 'true'); }
+  // ---- empty states: a small line illustration in Zuna colours, a friendly line and (optionally) the next step ----
+  const ART = {
+    bed: '<path class="zem-l" d="M22 70V40m0 22h76v8M22 50h30a8 8 0 0 1 8 8v4M60 50h30a8 8 0 0 1 8 8v4"/><rect class="zem-a" x="27" y="43" width="18" height="9" rx="4.5"/><path class="zem-m" d="M86 22h8l-8 9h8M98 12h5l-5 6h5"/>',
+    calendar: '<rect class="zem-l" x="28" y="24" width="64" height="54" rx="8"/><path class="zem-l" d="M28 38h64M44 18v12M76 18v12"/><circle class="zem-d" cx="44" cy="50" r="2.5"/><circle class="zem-d" cx="60" cy="50" r="2.5"/><circle class="zem-d" cx="44" cy="64" r="2.5"/><circle class="zem-d" cx="60" cy="64" r="2.5"/><rect class="zem-a" x="70" y="56" width="13" height="13" rx="3.5"/>',
+    hotel: '<path class="zem-l" d="M34 80V26a4 4 0 0 1 4-4h44a4 4 0 0 1 4 4v54M26 80h68"/><path class="zem-l" d="M46 34h6M68 34h6M46 46h6M68 46h6M46 58h6M68 58h6"/><path class="zem-a" d="M53 80V68a7 7 0 0 1 14 0v12z"/><path class="zem-m" d="M86 14v-6l10 3-10 3"/>',
+    suitcase: '<rect class="zem-l" x="26" y="34" width="68" height="44" rx="8"/><path class="zem-l" d="M48 34v-8a4 4 0 0 1 4-4h16a4 4 0 0 1 4 4v8M42 34v44M78 34v44"/><rect class="zem-a" x="54" y="50" width="12" height="12" rx="3"/><circle class="zem-l" cx="38" cy="84" r="3"/><circle class="zem-l" cx="82" cy="84" r="3"/>',
+    search: '<rect class="zem-l" x="24" y="18" width="46" height="58" rx="6"/><path class="zem-l" d="M34 32h26M34 42h18M34 52h22"/><circle class="zem-l" cx="72" cy="60" r="14"/><path class="zem-l" d="m82 70 12 12"/><circle class="zem-a" cx="72" cy="60" r="5"/>',
+    file: '<path class="zem-l" d="M34 18h34l18 18v40a6 6 0 0 1-6 6H34a6 6 0 0 1-6-6V24a6 6 0 0 1 6-6z"/><path class="zem-l" d="M68 18v18h18"/><path class="zem-a" d="M57 70V50m-9 8 9-9 9 9" fill="none"/>'};
+  function empty(o) { const w = el('div', 'zem' + (o.compact ? ' zem-sm' : '')); w.setAttribute('role', 'status');
+    const s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 120 96'); s.setAttribute('class', 'zem-art'); s.setAttribute('aria-hidden', 'true');
+    s.innerHTML = '<ellipse class="zem-bg" cx="60" cy="52" rx="50" ry="40"/>' + (ART[o.art] || ART.search); w.appendChild(s);
+    w.appendChild(el('p', 'zem-t', o.title)); if (o.text) w.appendChild(el('p', 'zem-x', o.text));
+    if (o.action) { const b = el('button', 'btn-primary zem-btn', o.action.label); b.type = 'button'; b.onclick = o.action.onClick; w.appendChild(b); }
+    return w; }
+  // ---- inline validation: red hint under a field once it has been left (then live as you type); check() blocks the save and focuses the first problem ----
+  let zvN = 0, zvDown = false;
+  addEventListener('pointerdown', () => { zvDown = true; }, true); ['pointerup', 'pointercancel'].forEach((ev) => addEventListener(ev, () => setTimeout(() => { zvDown = false; }, 0), true));
+  // a hint appearing while a button is being pressed would move that button away from the pointer: wait for the press to finish
+  const later = (go) => { if (zvDown) document.addEventListener('pointerup', () => setTimeout(go, 0), {once: true, capture: true}); else setTimeout(go, 0); };
+  function validate(rules, o = {}) {
+    const ctl = (x) => x.focus || (x.el.matches('input, select, textarea, button') ? x.el : x.el.querySelector('input, select, textarea, button')) || x.el;
+    const items = rules.filter(Boolean).map(([elm, fn, x = {}]) => Object.assign({el: elm, fn, touched: false}, x));
+    const ring = (it) => it.ring || it.el._zd || it.el._zcal || it.el;
+    const hintOf = (it) => { if (it.hint && it.hint.isConnected) return it.hint; const p = el('p', 'zv-hint'); p.id = 'zv' + (++zvN); p.hidden = true; const at = it.at || it.el.closest('label') || it.el.parentNode; if (at) at.appendChild(p); it.hint = p; return p; };
+    const val = (it) => it.get ? it.get() : (ctl(it).value || '');
+    const run = (it, show) => { const msg = it.el.isConnected && !(it.when && !it.when()) ? (it.fn(String(val(it)).trim(), val(it)) || '') : ''; it.msg = msg;
+      if (!show && !it.touched) return msg; const p = hintOf(it), c = ctl(it), rg = ring(it), f = c._zd || c._zcal || c;
+      p.textContent = msg; p.hidden = !msg; rg.classList.toggle('zv-bad', !!msg);
+      if (msg) { f.setAttribute('aria-invalid', 'true'); f.setAttribute('aria-describedby', p.id); } else { f.removeAttribute('aria-invalid'); if (f.getAttribute('aria-describedby') === p.id) f.removeAttribute('aria-describedby'); }
+      return msg; };
+    const all = () => items.forEach((it) => { if (it.touched) run(it); });
+    items.forEach((it) => { const t = it.el;
+      t.addEventListener('focusout', () => later(() => { if (!t.isConnected) return; if (String(val(it)).trim() || it.touched || it.dirty) { it.touched = true; run(it); } }));
+      t.addEventListener('input', () => { it.dirty = true; if (it.touched) run(it); all(); });
+      t.addEventListener('change', () => { const go = () => { it.touched = true; run(it); all(); }; if (zvDown) later(go); else go(); }); });
+    return {items, check: () => { let first = null; items.forEach((it) => { it.touched = true; if (run(it, true) && !first) first = it; });
+        if (first) { if (o.reveal) o.reveal(first.el); const c = ctl(first), f = c._zd || c._zcal || c; setTimeout(() => { f.focus({preventScroll: true}); (first.ring || f).scrollIntoView({block: 'center', behavior: calm() ? 'auto' : 'smooth'}); }, 30); }
+        return !first; },
+      refresh: all, ok: () => items.every((it) => !run(it, false)) }; }
+  // common checks (messages in plain words)
+  const V = {
+    req: (what) => (v) => v ? '' : 'Enter ' + what + '.',
+    pick: (what) => (v) => v ? '' : 'Choose ' + what + '.',
+    email: (req) => (v) => !v ? (req ? 'Enter an email address.' : '') : /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v) ? '' : "This email address doesn't look right.",
+    emails: (v) => !v ? '' : v.split(/[,;\s]+/).filter(Boolean).every((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) ? '' : 'Separate valid email addresses with commas.',
+    phone: (req) => (v) => { const d = v.replace(/\D/g, ''); return !v ? (req ? 'Enter a phone number.' : '') : /[^\d\s+()-]/.test(v) ? 'Use digits only, e.g. +91 98450 12345.' : d.length < 8 || d.length > 15 ? 'Enter a full phone number (8 to 15 digits).' : ''; },
+    url: (req) => (v) => { if (!v) return req ? 'Enter the address.' : ''; try { const u = new URL(v); if (/^https?:$/.test(u.protocol) && u.hostname.includes('.') && !/\s/.test(v)) return ''; } catch (e) { /* not a link */ } return 'Enter a full link starting with https://'; },
+    num: (min, max, what) => (v) => v === '' ? '' : !/^-?\d+(\.\d+)?$/.test(v) ? 'Enter a number.' : +v < min ? (what || 'This') + ' must be at least ' + min + '.' : max != null && +v > max ? (what || 'This') + ' must be ' + max + ' or less.' : ''};
+  // a soft green glow on something that has just been saved
+  function flash(n) { if (!n || calm()) return; n.classList.remove('z-flash'); void n.offsetWidth; n.classList.add('z-flash'); n.addEventListener('animationend', () => n.classList.remove('z-flash'), {once: true}); }
+  // a page / section coming in: short fade and lift (transform + opacity only, so nothing reflows)
+  function enter(n, dir) { if (!n || calm()) return; const c = dir === 'left' ? 'z-in-l' : dir === 'right' ? 'z-in-r' : 'z-in'; n.classList.remove('z-in', 'z-in-l', 'z-in-r'); void n.offsetWidth; n.classList.add(c); n.addEventListener('animationend', () => n.classList.remove(c), {once: true}); }
+  return {show, close, key, isOpen, select, auto, noFill, chevron, art, confirm, clickables, busy, theme, celebrate, tilt, toast, gauge, stagger, shimmer, carousel, pullRefresh, readSheet, skel, skelRows, empty, validate, V, flash, enter, calm};
 })();

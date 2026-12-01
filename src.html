@@ -220,7 +220,7 @@ if(document.readyState!=='loading')setTimeout(hide,150);else document.addEventLi
         <div class="glass-zone"><div id="hxKpis" class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3"></div></div>
         <div class="card">
           <div class="card-h">
-            <div><h2 class="card-t">Hotel bookings</h2><p class="card-s" id="hxSub">Click a booking for full details</p></div>
+            <div><div class="flex flex-wrap items-center gap-x-2.5 gap-y-1"><h2 class="card-t">Hotel bookings</h2><span id="hxLive" class="hidden"></span></div><p class="card-s" id="hxSub">Click a booking for full details</p></div>
             <div class="ml-auto flex flex-wrap gap-2"><button type="button" class="btn-primary" id="hxCons"><i data-i="file-spreadsheet" class="w-4 h-4"></i><span id="hxConsName">Consolidated report</span></button><button type="button" class="btn-primary" id="hxXlsx"><i data-i="receipt" class="w-4 h-4"></i><span id="hxXlsxName">Hotel transaction report</span></button></div>
           </div>
           <div id="hxBar" class="px-5 py-3 flex flex-wrap items-center gap-2 border-b border-zuna-50"></div>
@@ -911,7 +911,7 @@ const hxLoad = async () => {
   if (HX.checkout) { body.checkout_from = HX.checkout[0]; body.checkout_to = HX.checkout[1]; }
   try { const r = await ZUI.busy(fetch('/api/tx', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body), credentials: 'same-origin'}));
     const j = await r.json().catch(() => ({})); if (r.status === 403 && /session/i.test(j.error || '')) { location.reload(); return; } if (!r.ok) throw new Error(j.error || 'Could not load hotel bookings.');
-    HX.rows = j.rows; HX.cols = j.cols; HX.updated = j.updated; HX.more = j.more; HX.live = !!j.live; }
+    HX.rows = j.rows; HX.cols = j.cols; HX.updated = j.updated; HX.more = j.more; HX.live = !!j.live; HX.synced = j.synced || null; }
   catch (e) { HX.err = e.message === 'Failed to fetch' ? 'Network error. Check your connection and try again.' : e.message; HX.rows = HX.rows || []; }
   HX.loading = false; HX.show = 50; if (state.view === 'hotels') render(); };
 const hxFiltered = () => { const q = HX.q.trim().toLowerCase();
@@ -1012,6 +1012,14 @@ const hxDrawer = (r) => {
     const top = d.getBoundingClientRect().top + jump.offsetHeight + 24; let cur = secs[0]; secs.forEach((x) => { if (x[0].getBoundingClientRect().top <= top) cur = x; }); if (end) cur = secs[secs.length - 1];
     secs.forEach(([, c]) => { const on = cur && c === cur[1] && d.scrollTop > 40; c.classList.toggle('!bg-zuna-900', on); c.classList.toggle('!text-white', on); c.classList.toggle('!ring-zuna-900', on); }); };
   d.addEventListener('scroll', spy, {passive: true}); requestAnimationFrame(spy); };
+// live sync: "Live" badge + when the data last arrived (relative, refreshed every minute while the page is open)
+const istDT = (s) => new Date(s).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit'});
+const ago = (s) => { const m = Math.max(0, Math.floor((Date.now() - Date.parse(s)) / 60000)); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.floor(m / 60) + (m < 120 ? ' hour ago' : ' hours ago') : Math.floor(m / 1440) + (m < 2880 ? ' day ago' : ' days ago'); };
+const hxLiveText = () => (HX.synced ? 'Updated ' + ago(HX.synced) : 'Waiting for the first sync') + ' · refreshes every 15 min';
+const hxLivePaint = () => { const b = $('#hxLive'); if (!HX.live) { b.className = 'hidden'; return; } b.className = 'inline-flex flex-wrap items-center gap-x-2 gap-y-0.5';
+  const pill = h('span', 'live-pill'); pill.append(h('i', 'live-dot'), document.createTextNode('Live')); pill.title = 'Bookings come in live from the booking system';
+  const t = h('span', 'hx-upd text-xs font-medium text-zuna-500', hxLiveText()); if (HX.synced) t.title = 'Last successful sync ' + istDT(HX.synced) + ' IST'; b.replaceChildren(pill, t); };
+setInterval(() => { if (state.view === 'hotels' && HX.live) $$('.hx-upd').forEach((x) => { x.textContent = hxLiveText(); }); }, 60000);
 const paintHotels = () => {
   hxBar(); const all = HX.rows || [], rows = hxFiltered();
   const uniq = (k) => [...new Set(all.map((r) => r[k]).filter(Boolean))].sort();
@@ -1071,7 +1079,7 @@ const paintHotels = () => {
   const ft = $('#hxFoot'); ft.replaceChildren(); ft.appendChild(h('span', null, rows.length ? 'Showing ' + Math.min(HX.show, rows.length) + ' of ' + rows.length + (rows.length === 1 ? ' booking' : ' bookings') : ''));
   if (rows.length > HX.show) { const more = h('button', 'btn !py-1 !px-3 text-xs', 'Show ' + Math.min(100, rows.length - HX.show) + ' more'); more.type = 'button'; more.onclick = () => { HX.show += 100; paintHotels(); }; ft.appendChild(more); }
   if (HX.more) ft.appendChild(h('span', 'text-amber-700 font-semibold', 'Only the latest 10,000 are shown. Narrow the dates to see older bookings.'));
-  ft.appendChild(h('span', 'ml-auto', HX.updated ? 'Last uploaded ' + new Date(HX.updated).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit'}) : ''));
+  const upd = h('span', 'ml-auto' + (HX.live ? ' hx-upd' : ''), HX.live ? hxLiveText() : HX.updated ? 'Last uploaded ' + istDT(HX.updated) : ''); if (HX.live && HX.synced) upd.title = 'Last successful sync ' + istDT(HX.synced) + ' IST'; ft.appendChild(upd); hxLivePaint();   // live: the same line sits next to the Live badge
   $('#hxSub').textContent = [HX.booked ? 'Booked ' + hxRangeText(HX.booked) : '', HX.checkout ? 'Check-out ' + hxRangeText(HX.checkout) : ''].filter(Boolean).join(' · ') || 'All uploaded bookings · click a booking for full details';
 };
 // keep the table inside its card: step into a compact layout when space is short (sidebar open, laptop screens)

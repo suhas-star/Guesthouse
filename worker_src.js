@@ -415,13 +415,16 @@ const SCHEMA = [
   // hotel bookings removed by the Zuna team (kept so they can be restored)
   // live sync settings per client: partner API address, relay, secrets (never sent back to the browser) and the last run
   "CREATE TABLE IF NOT EXISTS tx_sync (client_id INTEGER PRIMARY KEY, api_url TEXT, relay_url TEXT, relay_key TEXT, token TEXT, months INTEGER DEFAULT 2, skip_free_cxl INTEGER DEFAULT 1, enabled INTEGER DEFAULT 0, fee REAL, fee_gst REAL, hotel_gst REAL, gst_slab INTEGER, jwt_secret TEXT, jwt_iss TEXT, jwt_aud TEXT, jwt_client TEXT, jwt_corporate TEXT, last_voucher TEXT, last_run TEXT, last_ok TEXT, last_error TEXT, last_result TEXT)",
+  // automatic guest house booking emails: one row per stay (property|guest|check-in) and kind (guest / operator)
+  "CREATE TABLE IF NOT EXISTS gh_mail (client_id INTEGER NOT NULL, key TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'guest', sig TEXT, status TEXT, guest TEXT, property TEXT, check_in TEXT, check_out TEXT, to_addr TEXT, cc_addr TEXT, subject TEXT, result TEXT, tries INTEGER DEFAULT 0, created TEXT, sent_at TEXT, PRIMARY KEY (client_id, key, kind))",
+  "CREATE INDEX IF NOT EXISTS gh_mail_out ON gh_mail (client_id, check_out)",
   "CREATE TABLE IF NOT EXISTS tx_removed (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id INTEGER NOT NULL, code TEXT NOT NULL, row TEXT NOT NULL, upload_id INTEGER, by_email TEXT, at TEXT, restored TEXT)",
 ];
 let schemaReady = false;
 async function ensureSchema(env) {
   if (schemaReady) return;
   for (const q of SCHEMA) await env.DB.prepare(q).run();
-  for (const c of ["users ADD COLUMN role TEXT", "users ADD COLUMN client_id INTEGER", "guesthouses ADD COLUMN state TEXT", "guesthouses ADD COLUMN country TEXT", "room_types ADD COLUMN bed_type TEXT", "clients ADD COLUMN legal_name TEXT", "users ADD COLUMN tx_access INTEGER", "tx_uploads ADD COLUMN hash TEXT", "tx_uploads ADD COLUMN file_id INTEGER", "transactions ADD COLUMN held INTEGER", "users ADD COLUMN book_access INTEGER", "clients ADD COLUMN mail_cc TEXT", "clients ADD COLUMN mail_bcc TEXT", "trips ADD COLUMN wbs TEXT", "clients ADD COLUMN elig TEXT", "clients ADD COLUMN svc_fee REAL", "guesthouses ADD COLUMN checkin_time TEXT", "guesthouses ADD COLUMN checkout_time TEXT", "guesthouses ADD COLUMN team_emails TEXT", "gh_rates ADD COLUMN plan TEXT", "gh_rates ADD COLUMN fare_double REAL", "gh_rates ADD COLUMN extra_bed REAL", "trips ADD COLUMN plan TEXT", "trips ADD COLUMN cancel_charge REAL", "trips ADD COLUMN cancel_basis TEXT", "tx_sync ADD COLUMN fee REAL", "tx_sync ADD COLUMN fee_gst REAL", "tx_sync ADD COLUMN hotel_gst REAL", "tx_sync ADD COLUMN gst_slab INTEGER", "tx_sync ADD COLUMN jwt_secret TEXT", "tx_sync ADD COLUMN jwt_iss TEXT", "tx_sync ADD COLUMN jwt_aud TEXT", "tx_sync ADD COLUMN jwt_client TEXT", "tx_sync ADD COLUMN jwt_corporate TEXT", "tx_sync ADD COLUMN last_voucher TEXT"]) { try { await env.DB.prepare("ALTER TABLE " + c).run(); } catch (e) { /* exists */ } }
+  for (const c of ["users ADD COLUMN role TEXT", "users ADD COLUMN client_id INTEGER", "guesthouses ADD COLUMN state TEXT", "guesthouses ADD COLUMN country TEXT", "room_types ADD COLUMN bed_type TEXT", "clients ADD COLUMN legal_name TEXT", "users ADD COLUMN tx_access INTEGER", "tx_uploads ADD COLUMN hash TEXT", "tx_uploads ADD COLUMN file_id INTEGER", "transactions ADD COLUMN held INTEGER", "users ADD COLUMN book_access INTEGER", "clients ADD COLUMN mail_cc TEXT", "clients ADD COLUMN mail_bcc TEXT", "trips ADD COLUMN wbs TEXT", "clients ADD COLUMN elig TEXT", "clients ADD COLUMN svc_fee REAL", "guesthouses ADD COLUMN checkin_time TEXT", "guesthouses ADD COLUMN checkout_time TEXT", "guesthouses ADD COLUMN team_emails TEXT", "gh_rates ADD COLUMN plan TEXT", "gh_rates ADD COLUMN fare_double REAL", "gh_rates ADD COLUMN extra_bed REAL", "trips ADD COLUMN plan TEXT", "trips ADD COLUMN cancel_charge REAL", "trips ADD COLUMN cancel_basis TEXT", "tx_sync ADD COLUMN fee REAL", "tx_sync ADD COLUMN fee_gst REAL", "tx_sync ADD COLUMN hotel_gst REAL", "tx_sync ADD COLUMN gst_slab INTEGER", "tx_sync ADD COLUMN jwt_secret TEXT", "tx_sync ADD COLUMN jwt_iss TEXT", "tx_sync ADD COLUMN jwt_aud TEXT", "tx_sync ADD COLUMN jwt_client TEXT", "tx_sync ADD COLUMN jwt_corporate TEXT", "tx_sync ADD COLUMN last_voucher TEXT", "clients ADD COLUMN auto_gh_mail INTEGER DEFAULT 0", "clients ADD COLUMN logo_jpeg TEXT"]) { try { await env.DB.prepare("ALTER TABLE " + c).run(); } catch (e) { /* exists */ } }
   schemaReady = true;
 }
 const DEFAULT_GRADES = "M1,M2,M3,M4,M5,M6,M7,M8,P1,P2,P3,E1,E2,E3,E4,E5,E6,E7";
@@ -462,7 +465,7 @@ function expandRooms(t) {
 async function multiClient(env) { await ensureSchema(env); return !!(await env.DB.prepare("SELECT id FROM clients LIMIT 1").first()); }
 async function adminState(env, user) {
   await ensureSchema(env);
-  const {results: clients} = await env.DB.prepare("SELECT id, name, logo_file, grades, active, legal_name, mail_cc, mail_bcc, elig, svc_fee FROM clients ORDER BY id").all();
+  const {results: clients} = await env.DB.prepare("SELECT id, name, logo_file, grades, active, legal_name, mail_cc, mail_bcc, elig, svc_fee, auto_gh_mail, logo_jpeg IS NOT NULL AS has_logo_jpeg FROM clients ORDER BY id").all();
   const [bk, mn] = await Promise.all([readSet(env, "bookings"), readSet(env, "manual")]), manualKeys = new Set(mn.rows.filter((x) => x.status !== "Cancelled").map(guestKey));
   const out = await Promise.all(clients.map(async (c) => {
     const [users, guesthouses] = await Promise.all([clientUsers(env, c.id), clientGuestHouses(env, c, true)]);
@@ -472,7 +475,7 @@ async function adminState(env, user) {
     const {results: tr} = await env.DB.prepare("SELECT t.property, t.title, t.name, t.check_in, t.booked_by, u.role FROM trips t LEFT JOIN users u ON u.email = t.booked_by WHERE t.client_id = ? AND t.status = 'Confirmed'").bind(c.id).all();
     const byTrip = new Map(tr.map((t) => [t.property + "|" + guestKey({guest: guestOf(t), check_in: t.check_in}), t]));
     const src = (x) => { const t = byTrip.get(x.property + "|" + guestKey(x)); return t ? {source: t.role === "admin" ? "zuna" : "portal", made_by: t.booked_by || ""} : {source: manualKeys.has(guestKey(x)) ? "zuna" : "", made_by: ""}; };
-    return {id: c.id, name: c.name, svc_fee: +c.svc_fee || 0, legal_name: c.legal_name || "", mail_cc: c.mail_cc || "", mail_bcc: c.mail_bcc || "", elig_male: el && el.Male && el.Male.length ? gradeText(el.Male, []) : "", elig_female: el && el.Female && el.Female.length ? gradeText(el.Female, []) : "", active: !!c.active, logo: c.logo_file ? "/files/" + c.logo_file : "", grades: (c.grades || DEFAULT_GRADES).split(",").filter(Boolean), users, guesthouses,
+    return {id: c.id, name: c.name, svc_fee: +c.svc_fee || 0, legal_name: c.legal_name || "", mail_cc: c.mail_cc || "", mail_bcc: c.mail_bcc || "", auto_gh_mail: !!c.auto_gh_mail, voucher_logo: !!c.has_logo_jpeg, elig_male: el && el.Male && el.Male.length ? gradeText(el.Male, []) : "", elig_female: el && el.Female && el.Female.length ? gradeText(el.Female, []) : "", active: !!c.active, logo: c.logo_file ? "/files/" + c.logo_file : "", grades: (c.grades || DEFAULT_GRADES).split(",").filter(Boolean), users, guesthouses,
       bookings: bk.rows.filter((x) => names.has(x.property) && x.status !== "Cancelled").map((x) => Object.assign({}, x, {manual: manualKeys.has(guestKey(x))}, src(x))), ...(await ratesState(env, guesthouses.map((g) => g.id)))}; }));
   return {clients: out, me: user.email};
 }
@@ -621,6 +624,8 @@ async function clientGuestHouses(env, client, forAdmin) {
   }
   return out;
 }
+// client logo for server vouchers: {w, h, data: base64 JPEG} drawn by the admin page on the voucher header colour -> stored JSON, or null
+const voucherLogo = (j) => j && typeof j.data === "string" && /^\/9j\//.test(j.data) && /^[A-Za-z0-9+/=]+$/.test(j.data) && j.data.length < 1500000 && Number.isInteger(+j.w) && Number.isInteger(+j.h) && +j.w > 0 && +j.h > 0 && +j.w <= 2000 && +j.h <= 2000 ? JSON.stringify({w: +j.w, h: +j.h, data: j.data}) : null;
 const DATA_URL = /^data:(image\/(?:png|jpeg|webp)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/;
 async function saveFile(env, clientId, dataUrl, allowPdf) {
   const m = String(dataUrl || "").match(DATA_URL);
@@ -874,18 +879,19 @@ async function backupList(env) {
    One row for every change made through the portal (and every sign-in): who, when, what, on which client, from which IP.
    Written after the request has been handled; reads (lists, quotes, previews) are not logged. Secrets and files are never stored. */
 const AUDIT_READS = new Set(["/api/admin/state", "/api/admin/quote", "/api/admin/tx/preview", "/api/admin/tx/stored", "/api/admin/tx/uploads", "/api/admin/tx/file", "/api/admin/backups", "/api/admin/backup/download", "/api/admin/audit",
-  "/api/manage/state", "/api/admin/overview", "/api/admin/sync/state", "/api/admin/sync/test", "/api/tx/voucher", "/api/book/avail", "/api/book/quote", "/api/book/cancel/preview", "/api/trips", "/api/bookings", "/api/guests", "/api/tx"]);
+  "/api/manage/state", "/api/admin/overview", "/api/admin/sync/state", "/api/admin/sync/test", "/api/admin/automail/log", "/api/tx/voucher", "/api/book/avail", "/api/book/quote", "/api/book/cancel/preview", "/api/trips", "/api/bookings", "/api/guests", "/api/tx"]);
 const AUDIT_LABEL = {"/api/login": "Signed in", "/api/forgot": "Asked for a password reset code", "/api/reset": "Reset own password", "/api/vouchers": "Hotel Desk update",
   "/api/book": "Booked a stay", "/api/book/update": "Changed a booking", "/api/book/cancel": "Cancelled a booking", "/api/book/resend": "Sent the booking email",
   "/api/admin/rate": "Saved a rate", "/api/admin/block": "Saved blackout dates", "/api/admin/svc": "Changed the service charge", "/api/admin/cancel": "Saved a cancellation policy", "/api/admin/bulk": "Bulk update",
-  "/api/admin/gh": "Saved a guest house", "/api/admin/gh/delete": "Deleted a guest house", "/api/admin/client": "Saved client settings", "/api/admin/client/logo": "Changed the client logo",
+  "/api/admin/gh": "Saved a guest house", "/api/admin/gh/delete": "Deleted a guest house", "/api/admin/client": "Saved client settings", "/api/admin/client/logo": "Changed the client logo", "/api/admin/client/voucher-logo": "Updated the voucher logo",
+  "/api/admin/automail": "Switched automatic guest house emails", "/api/admin/automail/resend": "Sent a guest house booking email again",
   "/api/admin/doc": "Saved a document", "/api/admin/doc/delete": "Deleted a document", "/api/admin/photo": "Added a photo", "/api/admin/photo/delete": "Deleted a photo",
   "/api/admin/booking": "Saved a stay", "/api/admin/booking/delete": "Removed a stay", "/api/admin/booking/restore": "Restored a stay",
   "/api/admin/sync/save": "Changed the live hotel sync settings", "/api/admin/sync/run": "Ran the live hotel sync",
   "/api/admin/tx/import": "Uploaded a hotel report", "/api/admin/tx/undo": "Undid a hotel report upload", "/api/admin/tx/keep": "Kept a possible duplicate", "/api/admin/tx/remove": "Removed a hotel booking", "/api/admin/tx/restore": "Restored a hotel booking",
   "/api/admin/user": "Saved a user", "/api/admin/user/access": "Changed a user's access", "/api/admin/user/reset": "Reset a user's password", "/api/admin/reminders": "Sent document reminders", "/api/admin/backup": "Backed up the data now",
   "/api/manage/user": "Saved a user", "/api/manage/user/access": "Changed a user's access", "/api/manage/user/reset": "Reset a user's password"};
-const AUDIT_DROP = /^(password|pw|new_password|new_pw|old_password|current|code|token|relay_key|jwt_secret|pdf|data|file|content|logo|image|photo|csv|rows|xlsx|b64)$/i;
+const AUDIT_DROP = /^(password|pw|new_password|new_pw|old_password|current|code|token|relay_key|jwt_secret|pdf|data|file|content|logo|logo_jpeg|image|photo|csv|rows|xlsx|b64)$/i;
 const auditClean = (v, d) => { if (v == null) return v; if (typeof v === "string") return v.length > 160 ? v.slice(0, 160) + "…" : v; if (typeof v !== "object") return v; if (d > 2) return "…";
   if (Array.isArray(v)) return v.length > 12 ? v.slice(0, 12).map((x) => auditClean(x, d + 1)).concat(["… " + (v.length - 12) + " more"]) : v.map((x) => auditClean(x, d + 1));
   const o = {}; for (const [k, x] of Object.entries(v)) { if (AUDIT_DROP.test(k)) { if (x) o[k] = "(not stored)"; continue; } o[k] = auditClean(x, d + 1); } return o; };
@@ -1124,6 +1130,175 @@ async function tripMail(env, client, trip, gh, kind, pdf, info) {
   try { const r = await fetch("https://api.resend.com/emails", {method: "POST", headers: {authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json"},
       body: JSON.stringify(Object.assign({from: env.MAIL_FROM || "Zuna Hotel Desk <noreply@zuna.ai>", to: main, subject, html, text}, copies.length ? {cc: copies} : {}, bcc.length ? {bcc} : {}, att.length ? {attachments: att} : {}))});
     return r.ok ? "sent" : "failed"; } catch (e) { return "failed"; }
+}
+// "Booking acknowledged" e-mail to the guest house operator: the stay has been confirmed to the guest, with the same voucher
+async function opMail(env, client, trip, gh, pdf, info) {
+  const to = emailList(gh.team_emails).length ? emailList(gh.team_emails) : emailList(((gh.contacts) || []).map((c) => c.email).join(","));
+  if (info) info.to = to.join(", ");
+  if (!to.length) return "no email address";
+  if (!env.RESEND_API_KEY) return "not sent (email not set up)";
+  const DESK = "hotel@zuna.ai", cc = to.includes(DESK) ? [] : [DESK];
+  const nights = Math.round((Date.parse(trip.check_out) - Date.parse(trip.check_in)) / 864e5), dow = (d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(d + "T00:00:00Z").getUTCDay()] + ", " + fmtD(d);
+  const roomTxt = trip.room ? (/^room\b/i.test(String(trip.room)) ? String(trip.room) : "Room " + trip.room) : "";
+  const subject = ["Booking acknowledged", guestOf(trip), roomTxt, fmtD(trip.check_in) + " – " + fmtD(trip.check_out), trip.code || ""].filter(Boolean).join(" · ");
+  const att = pdf && pdf.content ? [{filename: pdf.filename || "Voucher.pdf", content: pdf.content, content_type: "application/pdf"}] : [];
+  const code = trip.code || "—", L = "font-size:10.5px;letter-spacing:1.2px;font-weight:700;color:#6b6496", F = "font-family:Inter,'Segoe UI',Roboto,Arial,sans-serif;";
+  const intro = "As per your confirmation, we have confirmed this stay to the guest. The guest will carry the attached voucher (" + code + ") at check-in.";
+  const ci = dow(trip.check_in) + (gh.checkin_time ? ", from " + time12(gh.checkin_time) : ""), co = dow(trip.check_out) + (gh.checkout_time ? ", by " + time12(gh.checkout_time) : "");
+  const det = [["Guest", guestOf(trip)], ["Grade", trip.grade], ["Guest mobile", trip.phone], ["Check-in", ci], ["Check-out", co], ["Nights", String(nights)],
+    ["Room", roomTxt || "To be assigned"], ["Occupancy", trip.occupancy === "Double" ? "Double (shared)" : "Single"], ["Meal plan", planLabel(trip.plan)]].filter((r) => r[1]);
+  const html = '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;padding:0;background:#f1effa;' + F + 'color:#12005A">'
+    + '<div style="display:none;max-height:0;overflow:hidden">' + esc("Booking acknowledged · " + guestOf(trip) + (roomTxt ? " · " + roomTxt : "") + " · " + fmtD(trip.check_in) + " – " + fmtD(trip.check_out)) + '</div>'
+    + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f1effa" style="background:#f1effa"><tr><td align="center" style="padding:28px 12px">'
+    + '<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%">'
+    // brand bar
+    + '<tr><td style="padding:0 6px 14px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="font-size:24px;font-weight:800;letter-spacing:-.6px;color:#12005A">zuna<span style="color:#02C988">.</span></td>'
+    + '<td align="right" style="font-size:12px;color:#6b6496">' + esc(client.name || "") + ' · ' + esc(trip.property) + '</td></tr></table></td></tr>'
+    // header
+    + '<tr><td bgcolor="#12005A" style="background:#12005A;border-radius:18px 18px 0 0;padding:26px 28px 24px;border-bottom:4px solid #02C988"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td valign="top">'
+    + '<span style="display:inline-block;background:#02C988;color:#0b0033;font-size:11px;font-weight:800;letter-spacing:1.4px;padding:5px 11px;border-radius:99px">ACKNOWLEDGED</span>'
+    + '<div style="color:#ffffff;font-size:24px;line-height:1.2;font-weight:800;margin-top:12px">Stay confirmed to the guest</div>'
+    + '<div style="color:#c9c2ec;font-size:14px;margin-top:6px">' + esc(guestOf(trip)) + ' · ' + esc(trip.property) + '</div></td>'
+    + '<td align="right" valign="top" style="padding-left:12px"><div style="color:#a99fe0;font-size:10.5px;letter-spacing:1.2px;font-weight:700">BOOKING CODE</div><div style="color:#ffffff;font-size:21px;font-weight:800;letter-spacing:.5px;margin-top:4px;white-space:nowrap">' + esc(code) + '</div></td></tr></table></td></tr>'
+    // body card
+    + '<tr><td bgcolor="#ffffff" style="background:#ffffff;border:1px solid #e4e0f3;border-top:0;border-radius:0 0 18px 18px;padding:24px 24px 8px">'
+    + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0">'
+    + '<tr><td style="padding:0 4px;font-size:14.5px;line-height:1.55;color:#12005A">' + esc(intro) + '</td></tr>'
+    + '<tr><td style="padding:14px 4px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px">'
+    + det.map(([k, v], n) => { const bd = n < det.length - 1 ? "border-bottom:1px solid #efedf7;" : ""; return '<tr><td style="padding:9px 0;color:#6b6496;width:140px;vertical-align:top;' + bd + '">' + esc(k) + '</td><td style="padding:9px 0;font-weight:700;color:#12005A;' + bd + '">' + esc(v) + '</td></tr>'; }).join("")
+    + '</table></td></tr>'
+    + (att.length ? '<tr><td style="padding:14px 0 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px dashed #cfc8ec;border-radius:12px"><tr>'
+      + '<td width="52" style="padding:12px 0 12px 14px"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="#F06B7A" style="background:#F06B7A;color:#ffffff;font-size:11px;font-weight:800;border-radius:8px;padding:9px 7px;letter-spacing:.5px">PDF</td></tr></table></td>'
+      + '<td style="padding:12px 14px 12px 6px"><div style="font-size:14px;font-weight:700;color:#12005A">' + esc(att[0].filename) + '</div><div style="font-size:12.5px;color:#6b6496;margin-top:2px">The voucher the guest will show at check-in</div></td></tr></table></td></tr>' : '')
+    + '<tr><td style="padding:16px 0 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#fff6e5" style="background:#fff6e5;border-radius:12px;border-left:4px solid #F5B83D"><tr><td style="padding:12px 16px;font-size:14px;font-weight:700;color:#2b1a00">If any detail doesn\'t match your records, please reply to this email.</td></tr></table></td></tr>'
+    + '<tr><td style="padding:16px 0 18px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e4e0f3;border-radius:14px"><tr>'
+    + '<td valign="top" style="padding:14px 16px;font-size:13px;line-height:1.5"><div style="' + L + '">ZUNA SUPPORT</div><div style="font-weight:700;margin-top:5px;color:#12005A">Zuna Hotel Desk</div><div style="color:#4a4475">+91 91009 90530</div><div style="color:#4a4475">hotel@zuna.ai</div></td></tr></table></td></tr>'
+    + '</table></td></tr>'
+    + '<tr><td align="center" style="padding:18px 10px 4px;font-size:12px;line-height:1.6;color:#7d76a8">Sent to the guest house team for ' + esc(client.name || "the client") + ' · quote ' + esc(code) + ' in any reply.<br><span style="color:#12005A;font-weight:700">Zuna Travel Solutions</span> · Booking. Better. Faster. Smarter.</td></tr>'
+    + '</table></td></tr></table></body></html>';
+  const text = "Booking acknowledged\n\n" + intro + "\n\nBooking code: " + code + "\nGuest house: " + trip.property + "\n" + det.map(([k, v]) => k + ": " + v).join("\n")
+    + "\n\nIf any detail doesn't match your records, please reply to this email.\nZuna support: +91 91009 90530 · hotel@zuna.ai\n\nZuna Travel Solutions";
+  if (info) Object.assign(info, {cc: cc.join(", "), subject});
+  try { const r = await fetch("https://api.resend.com/emails", {method: "POST", headers: {authorization: "Bearer " + env.RESEND_API_KEY, "content-type": "application/json"},
+      body: JSON.stringify(Object.assign({from: env.MAIL_FROM || "Zuna Hotel Desk <noreply@zuna.ai>", to, reply_to: DESK, subject, html, text}, cc.length ? {cc} : {}, att.length ? {attachments: att} : {}))});
+    return r.ok ? "sent" : "failed"; } catch (e) { return "failed"; }
+}
+
+/* ---------- Automatic emails for guest house stays ----------
+   Client setting auto_gh_mail: every 15 minutes, each Confirmed stay of the client (as its dashboard shows it, check-out today or later)
+   that the portal has not emailed yet gets the "Booking confirmed" email to the guest (voucher attached, the client's CC/BCC) and a
+   "Booking acknowledged" email to the guest house team. A stay goes out once it has the guest's email, or 2 days before check-in
+   (to the CCs then). gh_mail keeps one row per stay (property|guest|check-in, the ZUNA code key) and kind (guest / operator), so
+   each email is sent exactly once; a failed send is tried again on later runs, 3 times in all. Turning the setting on records the
+   stays already there as "baseline" (not emailed). Stays booked in the portal (Book a room) are emailed there and skipped here. */
+const VOUCHER_KIT = null;   // build.py puts export_app.js here (the browser's voucher maker, with page stand-ins)
+const ZUNA_VOUCHER_LOGO = null;   // build.py: assets/zuna_logo_voucher.json, the Zuna logo as a JPEG on the voucher header colour
+const AUTO_BATCH = 20, AUTO_TRIES = 3, AUTO_KINDS = ["guest", "operator"];
+let voucherKit = null;
+const b64Bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const bytesB64 = (u) => { let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+const jpegOf = (j) => j && typeof j.data === "string" && +j.w > 0 && +j.h > 0 ? {w: +j.w, h: +j.h, data: b64Bytes(j.data)} : null;
+// the booking voucher PDF made on the server, the same as the one the portal downloads: {content: base64, filename}
+async function serverVoucher(trip, gh, client) {
+  if (typeof VOUCHER_KIT !== "function") return null;
+  const kit = voucherKit || (voucherKit = VOUCHER_KIT());
+  const f = kit.voucherFile(trip, gh || {}, {name: client.name || "", legal_name: client.legal_name || ""}, {zuna: jpegOf(ZUNA_VOUCHER_LOGO), client: jpegOf(jparse(client.logo_jpeg, null))});
+  return {content: bytesB64(new Uint8Array(await f.data.arrayBuffer())), filename: f.filename};
+}
+const autoKey = (x) => (x.property || "") + "|" + guestKey(x);
+const splitGuest = (g) => { const m = String(g || "").match(/^\s*(Mr|Ms|Mrs|Miss|Dr)\.?\s+(.*)$/i); return m ? {title: ({mr: "Mr.", ms: "Ms.", mrs: "Mrs.", miss: "Ms.", dr: "Dr."})[m[1].toLowerCase()], name: m[2].trim()} : {title: "", name: String(g || "").trim()}; };
+const stayRoom = (r) => { const s = String(r || "").trim().replace(/^room\s+/i, ""); return !s || /^not assigned$/i.test(s) || /^[—–-]+$/.test(s) ? "" : s; };
+const stated = (v, n) => /^not stated$/i.test(String(v || "").trim()) ? "" : clean(v, n);
+// a stay row as a trip, for tripMail / opMail and the voucher
+function stayTrip(x, client, gh) {
+  const g = splitGuest(x.guest);
+  return {code: x.booking_code || "", property: x.property, room: stayRoom(x.room), title: g.title, name: g.name, guest: guestOf(g), gender: genderRow(x), grade: stated(x.grade, 20), emp_code: clean(x.emp_code, 30),
+    email: emailList(x.email)[0] || "", phone: clean(x.phone, 20), base: stated(x.base, 60), concur_tr: clean(x.concur_tr, 40), wbs: clean(x.wbs, 60), occupancy: x.occupancy === "Double" ? "Double" : "Single", plan: "EP",
+    check_in: x.check_in, check_out: x.check_out, status: "Confirmed", cc: emailList(client.mail_cc).join(", "), bcc: emailList(client.mail_bcc).join(", "), booked_at: new Date().toISOString(), booked_by: "Zuna Hotel Desk", helpdesk: helpdeskOf(gh)};
+}
+// the client's Confirmed stays still to come, as its dashboard shows them (manual entries are already part of `bookings`)
+async function autoStays(env, client, ghs, rows) {
+  const names = new Set(ghs.map((g) => g.property)), today = istToday(), seen = new Set();
+  return (rows || (await readSet(env, "bookings")).rows).filter((x) => { if (!names.has(x.property) || x.status !== "Confirmed" || !isoD.test(x.check_in || "") || !(String(x.check_out || "") >= today)) return false;
+    const k = autoKey(x); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+// switching the emails on: the stays already there are recorded as sent before ("baseline"), so only new ones are emailed
+async function autoBaseline(env, client) {
+  const ghs = await clientGuestHouses(env, client, true), stays = await autoStays(env, client, ghs), now = new Date().toISOString();
+  const st = stays.flatMap((x) => AUTO_KINDS.map((k) => env.DB.prepare("INSERT OR IGNORE INTO gh_mail (client_id, key, kind, sig, status, guest, property, check_in, check_out, result, created, tries) VALUES (?, ?, ?, ?, 'baseline', ?, ?, ?, ?, 'not emailed (already booked when automatic emails were switched on)', ?, 0)")
+    .bind(client.id, autoKey(x), k, autoSig(x), x.guest || "", x.property, x.check_in, x.check_out || "", now)));
+  for (let i = 0; i < st.length; i += 80) await env.DB.batch(st.slice(i, i + 80));
+  return stays.length;
+}
+const autoSig = (x) => [x.room || "", x.check_out || "", emailList(x.email)[0] || ""].join("|");
+// send one email of a stay and record it; the row is claimed first so two runs at once can't both send
+async function autoSendOne(env, client, gh, x, kind, pdfFor, manual) {
+  const key = autoKey(x), now = new Date().toISOString(), cols = [x.guest || "", x.property, x.check_in, x.check_out || ""];
+  const prev = await env.DB.prepare("SELECT status, tries FROM gh_mail WHERE client_id = ? AND key = ? AND kind = ?").bind(client.id, key, kind).first();
+  const claim = prev ? await env.DB.prepare("UPDATE gh_mail SET status = 'sending', sent_at = ? WHERE client_id = ? AND key = ? AND kind = ? AND status = ? AND tries = ?").bind(now, client.id, key, kind, prev.status, prev.tries || 0).run()
+    : await env.DB.prepare("INSERT OR IGNORE INTO gh_mail (client_id, key, kind, sig, status, guest, property, check_in, check_out, created, sent_at, tries) VALUES (?, ?, ?, ?, 'sending', ?, ?, ?, ?, ?, ?, 0)").bind(client.id, key, kind, autoSig(x), ...cols, now, now).run();
+  if (!(claim.meta ? claim.meta.changes : claim.changes)) return null;
+  const trip = stayTrip(x, client, gh), info = {}; let res;
+  try { const pol = await cxlPolicy(env, gh, trip).catch(() => null); trip.cancel_policy = pol ? pol.line : "";
+    const pdf = await pdfFor(trip);
+    res = kind === "operator" ? await opMail(env, client, trip, gh, pdf, info) : await tripMail(env, client, trip, gh, "confirmed", pdf, info);
+    if (res === "sent" && !pdf) res = "sent without the voucher"; }
+  catch (e) { res = "failed"; }
+  const status = /^sent/.test(res) ? "sent" : res === "no email address" ? "no email address" : "failed";
+  await env.DB.prepare("UPDATE gh_mail SET status = ?, result = ?, to_addr = ?, cc_addr = ?, subject = ?, sig = ?, guest = ?, property = ?, check_in = ?, check_out = ?, sent_at = ?, tries = tries + 1 WHERE client_id = ? AND key = ? AND kind = ?")
+    .bind(status, (manual ? "sent again by " + manual + ": " : "") + res, info.to || "", info.cc || "", info.subject || "", autoSig(x), ...cols, new Date().toISOString(), client.id, key, kind).run();
+  return status;
+}
+// one client's run: returns how many stays it handled
+async function autoClient(env, client, rows, budget) {
+  const ghs = await clientGuestHouses(env, client, true), byName = new Map(ghs.map((g) => [g.property, g])), today = istToday(), soon = new Date(Date.parse(today) + 2 * 864e5).toISOString().slice(0, 10);
+  const stays = await autoStays(env, client, ghs, rows); if (!stays.length) return 0;
+  const {results: done} = await env.DB.prepare("SELECT key, kind, status, tries FROM gh_mail WHERE client_id = ? AND check_out >= ?").bind(client.id, today).all();
+  const log = new Map(done.map((r) => [r.key + "#" + r.kind, r]));
+  const {results: tr} = await env.DB.prepare("SELECT property, title, name, check_in FROM trips WHERE client_id = ? AND status = 'Confirmed' AND check_out >= ?").bind(client.id, today).all();
+  const portal = new Set(tr.map((t) => t.property + "|" + guestKey({guest: guestOf(t), check_in: t.check_in})));
+  const open = (x, k) => { const r = log.get(autoKey(x) + "#" + k); return !r || (r.status === "failed" && (r.tries || 0) < AUTO_TRIES); };
+  const due = stays.filter((x) => !portal.has(autoKey(x)) && AUTO_KINDS.some((k) => open(x, k)) && (emailList(x.email).length || x.check_in <= soon))
+    .sort((a, b) => a.check_in.localeCompare(b.check_in)).slice(0, budget);
+  if (!due.length) return 0;
+  await ghCodes(env, due);
+  for (const x of due) { const gh = byName.get(x.property); let pdf;   // one voucher for both emails
+    const pdfFor = async (trip) => pdf !== undefined ? pdf : (pdf = await serverVoucher(trip, gh, client).catch((e) => { console.error("voucher", e && e.message); return null; }));
+    for (const k of AUTO_KINDS) if (open(x, k)) await autoSendOne(env, client, gh, x, k, pdfFor).catch((e) => console.error("auto mail", e && e.message)); }
+  return due.length;
+}
+async function autoGhMail(env) {
+  await ensureSchema(env); if (!env.RESEND_API_KEY) return {stays: 0};
+  const {results: clients} = await env.DB.prepare("SELECT id, name, legal_name, mail_cc, mail_bcc, logo_jpeg FROM clients WHERE active = 1 AND auto_gh_mail = 1 ORDER BY id").all();
+  if (!clients.length) return {stays: 0};
+  const rows = (await readSet(env, "bookings")).rows; let n = 0;
+  for (const c of clients) { if (n >= AUTO_BATCH) break; try { n += await autoClient(env, c, rows, AUTO_BATCH - n); } catch (e) { console.error("auto mail", c.id, e && e.message); } }
+  return {stays: n};
+}
+// admin: switch on/off, the log, send again
+async function autoMailApi(env, user, path, b) {
+  const c = await env.DB.prepare("SELECT id, name, legal_name, mail_cc, mail_bcc, logo_jpeg, auto_gh_mail FROM clients WHERE id = ?").bind(+b.client_id || 0).first(); if (!c) return json({error: "No such client."}, 404);
+  if (path === "/api/admin/automail") { const on = !!b.on; let baselined = 0;
+    if (on && !c.auto_gh_mail) baselined = await autoBaseline(env, c);
+    await env.DB.prepare("UPDATE clients SET auto_gh_mail = ? WHERE id = ?").bind(on ? 1 : 0, c.id).run();
+    return json({ok: true, auto_gh_mail: on, baselined}); }
+  if (path === "/api/admin/automail/log") {
+    const {results} = await env.DB.prepare("SELECT key, kind, status, guest, property, check_in, check_out, to_addr, cc_addr, subject, result, tries, created, sent_at FROM gh_mail WHERE client_id = ? AND status != 'baseline' ORDER BY COALESCE(sent_at, created) DESC LIMIT 50").bind(c.id).all();
+    return json({on: !!c.auto_gh_mail, mail: !!env.RESEND_API_KEY, voucher_logo: !!c.logo_jpeg, rows: results}); }
+  if (path === "/api/admin/automail/resend") {
+    const kind = AUTO_KINDS.includes(b.kind) ? b.kind : "guest", row = await env.DB.prepare("SELECT status FROM gh_mail WHERE client_id = ? AND key = ? AND kind = ?").bind(c.id, String(b.key || ""), kind).first();
+    if (!row) return json({error: "That email is not in the log."}, 404);
+    if (row.status === "sent" || row.status === "baseline") return json({error: "This email has already been sent."}, 409);
+    if (!env.RESEND_API_KEY) return json({error: "Email is not set up on the server."}, 503);
+    const ghs = await clientGuestHouses(env, c, true), x = (await autoStays(env, c, ghs)).find((s) => autoKey(s) === b.key);
+    if (!x) return json({error: "This stay is no longer confirmed, so no email was sent."}, 409);
+    await ghCodes(env, [x]); const gh = ghs.find((g) => g.property === x.property);
+    // a stuck "sending" row (the run stopped half-way) is opened for one more try
+    await env.DB.prepare("UPDATE gh_mail SET status = 'failed' WHERE client_id = ? AND key = ? AND kind = ? AND status != 'sent'").bind(c.id, b.key, kind).run();
+    const st = await autoSendOne(env, c, gh, x, kind, (trip) => serverVoucher(trip, gh, c).catch(() => null), user.email);
+    const r = await env.DB.prepare("SELECT key, kind, status, guest, property, check_in, check_out, to_addr, cc_addr, subject, result, tries, created, sent_at FROM gh_mail WHERE client_id = ? AND key = ? AND kind = ?").bind(c.id, b.key, kind).first();
+    return json({ok: st === "sent", status: st || r.status, row: r}, st === "sent" ? 200 : 502); }
+  return json({error: "Not found."}, 404);
 }
 // guest list: one row per person (employee code, else name + email), newest details win
 const guestKeyOf = (t) => t.emp_code ? "E:" + String(t.emp_code).trim().toLowerCase() : "N:" + nameKey(t.name) + "|" + String(t.email || "").toLowerCase();
@@ -1624,10 +1799,14 @@ async function adminApi(req, env, user, path) {
       case "/api/admin/client/logo": {
         const c = await env.DB.prepare("SELECT id, logo_file FROM clients WHERE id = ?").bind(+b.client_id).first(); if (!c) return json({error: "No such client."}, 404);
         const fid = await saveFile(env, c.id, b.data_url);
-        await env.DB.prepare("UPDATE clients SET logo_file = ? WHERE id = ?").bind(fid, c.id).run();
+        await env.DB.prepare("UPDATE clients SET logo_file = ?, logo_jpeg = ? WHERE id = ?").bind(fid, voucherLogo(b.logo_jpeg), c.id).run();
         if (c.logo_file) await env.DB.prepare("DELETE FROM files WHERE id = ?").bind(c.logo_file).run();
         return json({ok: true, logo: "/files/" + fid});
       }
+      case "/api/admin/client/voucher-logo": {   // the logo as a JPEG for vouchers made on the server (made by the admin page for a logo uploaded before)
+        const c = await env.DB.prepare("SELECT id FROM clients WHERE id = ?").bind(+b.client_id).first(); if (!c) return json({error: "No such client."}, 404);
+        const j = voucherLogo(b.logo_jpeg); if (!j) return json({error: "That logo could not be read."}, 400);
+        await env.DB.prepare("UPDATE clients SET logo_jpeg = ? WHERE id = ?").bind(j, c.id).run(); return json({ok: true}); }
       case "/api/admin/gh": {
         const name = clean(b.name, 120); if (!name) return json({error: "Enter the guest house name."}, 400);
         const c = await env.DB.prepare("SELECT id FROM clients WHERE id = ?").bind(+b.client_id).first(); if (!c) return json({error: "No such client."}, 404);
@@ -1721,6 +1900,9 @@ async function adminApi(req, env, user, path) {
       case "/api/admin/sync/save":
       case "/api/admin/sync/run":
       case "/api/admin/sync/test": return syncApi(env, user, path, b);
+      case "/api/admin/automail":
+      case "/api/admin/automail/log":
+      case "/api/admin/automail/resend": return autoMailApi(env, user, path, b);
       case "/api/admin/booking":
       case "/api/admin/booking/delete":
       case "/api/admin/booking/restore": {
@@ -1785,7 +1967,8 @@ const WORKER = {
   // daily (Cloudflare cron trigger): e-mail reminders for guest house documents nearing expiry
   // every 15 minutes: live hotel sync (new, changed and cancelled bookings of the last months); 02:30 UTC: nightly jobs
   async scheduled(event, env, ctx) {
-    if (!event || event.cron !== "30 2 * * *") ctx.waitUntil(syncAll(env, "full").catch(() => null));
+    // then the automatic guest house emails, whether or not the sync worked
+    if (!event || event.cron !== "30 2 * * *") ctx.waitUntil(syncAll(env, "full").catch(() => null).then(() => autoGhMail(env)).catch((e) => console.error("auto mail", e && e.message)));
     if (event && event.cron && event.cron !== "30 2 * * *") return;
     ctx.waitUntil(docReminders(env)); ctx.waitUntil(backupNow(env, "nightly").catch(() => null));
     ctx.waitUntil(env.DB.prepare("DELETE FROM audit WHERE at < ?").bind(new Date(Date.now() - 3 * 365 * 864e5).toISOString()).run().catch(() => null)); },

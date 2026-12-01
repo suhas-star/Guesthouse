@@ -411,13 +411,11 @@ check('old host redirects to PRIMARY_HOST', r.status === 301 && r.headers.get('l
       check('dashboard voucher only for confirmed stays of the client', (await B(asha, 'bookings/voucher', {property: 'Acme House', guest: 'Mr. Nobody', check_in: D(30)})).status === 404 && (await B(asha, 'bookings/voucher', {property: 'Other House', guest: 'Mr. Vivek Gupta', check_in: D(30)})).status === 404);
       m0 = mails.length; x = await B(asha, 'book', {property: 'Acme House', check_in: D(40), check_out: D(41), title: 'Ms.', name: 'Portal Guest', grade: 'E1', email: 'portal.guest@acme.example'});
       await run(); check('a stay booked in the portal is emailed once, by the booking itself', x.status === 200 && mails.length === m0 + 1);
-      // a stay without the guest's email waits until 2 days before check-in, then goes to the copies
+      // a stay without the guest's email is emailed at once, to the copies
       await stay('No Mail', D(10), D(12));
-      m0 = mails.length; await run(); check('a stay without an email waits', mails.length === m0 && !(await log()).some((r) => r.guest === 'Mr. No Mail'));
-      const realNow = Date.now; Date.now = () => realNow() + 8 * 864e5;
-      try { await run(); } finally { Date.now = realNow; }
+      m0 = mails.length; await run();
       { const nm = mails.slice(m0), g2 = nm.find((m) => /^Booking confirmed · Mr\. No Mail/.test(m.subject));
-        check('2 days before check-in it goes to the CCs', !!g2 && g2.to[0] === 'desk@zuna.example' && isPdf(g2.attachments[0]) && !/· Room /.test(g2.subject) && nm.length === 2, JSON.stringify(nm.map((m) => [m.to, m.subject]))); }
+        check('a stay without the guest email goes at once to the CCs', !!g2 && g2.to[0] === 'desk@zuna.example' && isPdf(g2.attachments[0]) && !/· Room /.test(g2.subject) && nm.length === 2, JSON.stringify(nm.map((m) => [m.to, m.subject]))); }
       // a guest house with no team email and no contact email
       await A('gh', {client_id: acme, name: 'Quiet House', city: 'Pune', status: 'Live', address: '2 Side Rd', room_types: [{name: 'Std', rooms: 1, room_nos: 'Q1', occupancy: 'Single', grades: []}], contacts: [{name: 'Mohan', phone: '+91 90000 11111'}]});
       await stay('Quiet Guest', D(20), D(21), {property: 'Quiet House', room: 'Q1', email: 'quiet@acme.example'});

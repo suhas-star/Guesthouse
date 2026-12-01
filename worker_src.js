@@ -1275,7 +1275,7 @@ async function autoClient(env, client, rows, budget) {
   const {results: tr} = await env.DB.prepare("SELECT property, title, name, check_in FROM trips WHERE client_id = ? AND status = 'Confirmed' AND check_out >= ?").bind(client.id, today).all();
   const portal = new Set(tr.map((t) => t.property + "|" + guestKey({guest: guestOf(t), check_in: t.check_in})));
   const open = (x, k) => { const r = log.get(autoKey(x) + "#" + k); return !r || (r.status === "failed" && (r.tries || 0) < AUTO_TRIES); };
-  const due = stays.filter((x) => !portal.has(autoKey(x)) && AUTO_KINDS.some((k) => open(x, k)) && (emailList(x.email).length || x.check_in <= soon))
+  const due = stays.filter((x) => !portal.has(autoKey(x)) && AUTO_KINDS.some((k) => open(x, k)))
     .sort((a, b) => a.check_in.localeCompare(b.check_in)).slice(0, budget);
   if (!due.length) return 0;
   await ghCodes(env, due);

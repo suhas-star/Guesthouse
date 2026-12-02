@@ -1644,16 +1644,22 @@ function apiAmounts(x, c) {
   const total = +(x.totalAmountINR ?? x.totalAmount); if (!(total > 0)) return {};
   // the partner total is the room amount with hotel GST (no transaction fee in it). Hotel GST slab: 5% when the base fare is
   // up to Rs 7,500 a night, 18% above; a night up to 7,875 incl. 5% GST is therefore in the 5% slab
-  const fee = +c.fee || 0, feeGst = r2(fee * (+c.fee_gst || 0) / 100), cxl = /cancel/i.test(x.status || ""), nights = Math.max(+x.totalNumberOfNights || 1, 1);
+  // the booking system now sends the transaction fee and its GST per booking; the settings are the fallback
+  const fee = x.transactionFee != null && x.transactionFee !== "" ? +x.transactionFee || 0 : +c.fee || 0, feeGst = x.gstOnTransactionFee != null && x.gstOnTransactionFee !== "" ? r2(+x.gstOnTransactionFee || 0) : r2(fee * (+c.fee_gst || 0) / 100), cxl = /cancel/i.test(x.status || ""), nights = Math.max(+x.totalNumberOfNights || 1, 1);
   const g = total / nights <= GST_SLAB.limit * (1 + GST_SLAB.low / 100) ? GST_SLAB.low : GST_SLAB.high, base = r2(total / (1 + g / 100));
   return {"Total Tariff": base, "GST Charges": cxl ? 0 : r2(total - base), "Net Amount Charged": cxl ? (+x.totalCancellationCharges || 0) : r2(total), "Transaction Fee": fee, "Transaction Fee GST Charged": feeGst};
 }
+// "1 Adult" -> Single, "2 Adults" -> Double, otherwise as sent
+const apiOcc = (v) => { const s = String(v == null ? "" : v).trim(); if (!s) return ""; if (/double|twin|sharing|^\s*2\b/i.test(s)) return "Double"; if (/single|^\s*1\b/i.test(s)) return "Single"; return s; };
 function apiRow(x, c = SYNC_DEF) {
   const r = {}; TX_COLS.forEach((k) => { r[k] = ""; });
+  const rooms = +x.numberOfRooms || 0;
   Object.assign(r, {"Booking Code": String(nz(x.hotelConfirmationNumber) || nz(x.supplierConfirmationNumber)), "Entity Name": nz(x.billingEntity), "Property Name": nz(x.propertyName), "Property Category": nz(x.category), City: nz(x.city),
     "Emp Code": String(nz(x.employeeId)), "Guest Name": nz(x.travellerName), "Booked Date": istDate(x.bookingDate), "Check-In Date": istDate(x.checkIn), "Check-Out Date": istDate(x.checkOut), Grade: nz(x.grade),
     "Tariff Per Day": nz(x.ratePerNight), "Stay Days": nz(x.totalNumberOfNights), "Total Tariff": nz(x.totalAmountINR ?? x.totalAmount), Status: nz(x.status), "Cancellation Charges Total": nz(x.totalCancellationCharges),
-    "Invoice No": apiInvoice(x), "WBS/ID or Cost Code": String(nz(x.wbs) || nz(x.costCentre)), "Travel Req ID": String(nz(x.travelRequestId)), "Base Location": nz(x.ltiBaseLocation)}, apiAmounts(x, c));
+    "Invoice No": apiInvoice(x), "WBS/ID or Cost Code": String(nz(x.wbs) || nz(x.costCentre)), "Travel Req ID": String(nz(x.travelRequestId) || nz(x.concurId)), "Base Location": nz(x.ltiBaseLocation),
+    "Room Type": x.roomType ? String(x.roomType).trim() + (rooms > 1 ? " × " + rooms + " rooms" : "") : "", Occupancy: apiOcc(x.occupancy), "Tariff Payment Mode": nz(x.tariffPaymentMode),
+    "Contact Number": String(nz(x.guestContactNumber)).trim(), "Employee Email ID": String(nz(x.guestEmail)).trim().toLowerCase()}, apiAmounts(x, c));
   return r;
 }
 // a booking already in the portal (from a report upload) keeps its billing figures; the API only brings
